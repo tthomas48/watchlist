@@ -11,6 +11,8 @@ jest.mock('../vote_session_service', () => {
     findByCode: jest.fn(),
     startSession: jest.fn(),
     buildSessionResponse: jest.fn(),
+    // Routes read tenant models through the service (service.models).
+    models: {},
   };
   const MockVoteSessionService = jest.fn(() => mocks);
   // eslint-disable-next-line no-underscore-dangle
@@ -53,7 +55,11 @@ function mockRes() {
 
 async function invokeHandler(handler, req, res) {
   handler(req, res, jest.fn());
-  await new Promise((resolve) => { setImmediate(resolve); });
+  // Flush the handler's await chain (resolveTenant + service mocks).
+  for (let i = 0; i < 3; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => { setImmediate(resolve); });
+  }
 }
 
 describe('vote_sessions routes', () => {
@@ -90,7 +96,8 @@ describe('POST /vote-sessions/:code/start', () => {
     const req = {
       params: { code: 'ABC123' },
       body: {},
-      models: { VoteParticipant: { findOne: jest.fn() } },
+      account: { id: 1 },
+      tenant: { models: { VoteParticipant: { findOne: jest.fn() } } },
     };
     const res = mockRes();
     serviceMocks.findByCode.mockResolvedValue({ id: 'session-1', code: 'ABC123' });
@@ -102,21 +109,24 @@ describe('POST /vote-sessions/:code/start', () => {
   });
 
   it('returns 403 when participant is not in session', async () => {
+    const participantModels = {
+      VoteParticipant: {
+        findOne: jest.fn().mockResolvedValue(null),
+      },
+    };
     const req = {
       params: { code: 'ABC123' },
       body: { participantId: 'p1' },
-      models: {
-        VoteParticipant: {
-          findOne: jest.fn().mockResolvedValue(null),
-        },
-      },
+      account: { id: 1 },
+      tenant: { models: participantModels },
     };
     const res = mockRes();
     serviceMocks.findByCode.mockResolvedValue({ id: 'session-1', code: 'ABC123' });
+    serviceMocks.models = participantModels;
 
     await invokeHandler(handlers['/vote-sessions/:code/start'], req, res);
 
-    expect(req.models.VoteParticipant.findOne).toHaveBeenCalledWith({
+    expect(participantModels.VoteParticipant.findOne).toHaveBeenCalledWith({
       where: { id: 'p1', vote_session_id: 'session-1' },
     });
     expect(res.status).toHaveBeenCalledWith(403);
@@ -126,19 +136,22 @@ describe('POST /vote-sessions/:code/start', () => {
   it('starts session for a valid participant', async () => {
     const session = { id: 'session-1', code: 'ABC123', status: 'lobby' };
     const updated = { ...session, status: 'active' };
+    const participantModels = {
+      VoteParticipant: {
+        findOne: jest.fn().mockResolvedValue({ id: 'p1' }),
+      },
+    };
     const req = {
       params: { code: 'ABC123' },
       body: { participantId: 'p1' },
-      models: {
-        VoteParticipant: {
-          findOne: jest.fn().mockResolvedValue({ id: 'p1' }),
-        },
-      },
+      account: { id: 1 },
+      tenant: { models: participantModels },
     };
     const res = mockRes();
     serviceMocks.findByCode.mockResolvedValue(session);
     serviceMocks.startSession.mockResolvedValue(updated);
     serviceMocks.buildSessionResponse.mockResolvedValue({ code: 'ABC123', status: 'active' });
+    serviceMocks.models = participantModels;
 
     await invokeHandler(handlers['/vote-sessions/:code/start'], req, res);
 

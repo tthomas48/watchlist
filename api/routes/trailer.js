@@ -30,8 +30,8 @@ function mountTrailerRoutes(apiRouter, { authProvider, traktClient }) {
         return;
       }
 
-      if (req.user?.access_token) {
-        await traktClient.importToken(req.user.access_token);
+      if (req.account?.trakt_access_token) {
+        await traktClient.importToken(req.account.trakt_access_token);
       }
 
       const videos = await traktClient.getVideos(mediaType, traktId);

@@ -318,12 +318,12 @@ function extractRentalOptions(rawResult) {
 /**
  * Fetch MotN, filter to subscription profile, persist snapshot on watchable.
  */
-async function refreshWatchableStreamingSnapshot(models, userId, watchable) {
+async function refreshWatchableStreamingSnapshot(models, watchable) {
   if (!watchable) {
     return { ok: false, reason: 'missing_watchable' };
   }
   const mediaType = watchable.media_type === 'show' ? 'show' : 'movie';
-  const accessRow = await getOrCreateUserStreamingAccess(models, userId);
+  const accessRow = await getOrCreateUserStreamingAccess(models);
   const access = parseUserStreamingAccess(accessRow);
   const country = access.country
     || (process.env.STREAMING_AVAILABILITY_COUNTRY || 'us').trim().toLowerCase();

@@ -16,6 +16,8 @@ module.exports = (sequelize, DataTypes) => {
   Notification.init({
     message: DataTypes.STRING,
     trakt_list_id: DataTypes.STRING,
+    // Local list key (phase 2 makes it primary; conversion backfills it).
+    list_id: DataTypes.INTEGER,
   }, {
     sequelize,
     modelName: 'Notification',

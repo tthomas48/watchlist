@@ -5,13 +5,13 @@ const multer = require('multer');
 const { asyncHandler, sendError } = require('../route_helpers');
 const {
   MAX_AVATAR_BYTES,
-  listPeopleForUser,
+  listPeople,
   createPerson,
   updatePerson,
   deletePerson,
   savePersonAvatarFile,
   findLocalAvatarPath,
-  findOwnedPerson,
+  findPerson,
 } = require('../people_service');
 
 const upload = multer({
@@ -26,7 +26,7 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
     '/people',
     requireLogin,
     asyncHandler(async (req, res) => {
-      res.json(await listPeopleForUser(req.models, req.user.id));
+      res.json(await listPeople(req.models));
     }),
   );
 
@@ -36,7 +36,7 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
     asyncHandler(async (req, res) => {
       try {
         const body = req.body || {};
-        const person = await createPerson(req.models, req.user.id, {
+        const person = await createPerson(req.models, {
           name: body.name,
           avatarUrl: body.avatarUrl,
         });
@@ -58,7 +58,6 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
       try {
         const person = await updatePerson(
           req.models,
-          req.user.id,
           req.params.id,
           req.body || {},
         );
@@ -81,7 +80,7 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
     '/people/:id',
     requireLogin,
     asyncHandler(async (req, res) => {
-      const deleted = await deletePerson(req.models, req.user.id, req.params.id);
+      const deleted = await deletePerson(req.models, req.account.id, req.params.id);
       if (!deleted) {
         res.status(404).json({ message: 'not found' });
         return;
@@ -110,7 +109,7 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
       try {
         const person = await savePersonAvatarFile(
           req.models,
-          req.user.id,
+          req.account.id,
           req.params.id,
           req.file,
         );
@@ -134,12 +133,12 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
     '/img/people/:id',
     requireLogin,
     asyncHandler(async (req, res) => {
-      const person = await findOwnedPerson(req.models, req.user.id, req.params.id);
+      const person = await findPerson(req.models, req.params.id);
       if (!person) {
         res.status(404).json({ message: 'not found' });
         return;
       }
-      const filePath = findLocalAvatarPath(person.id);
+      const filePath = findLocalAvatarPath(req.account.id, person.id);
       if (!filePath) {
         res.status(404).json({ message: 'not found' });
         return;

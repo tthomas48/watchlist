@@ -27,6 +27,9 @@ describe('watchlist_filters SQLite integration', () => {
         genres: ['science-fiction', 'thriller'],
         moods: ['smart', 'tense'],
         hidden: false,
+        // buildWatchlistWhere defaults to playable-only (web_url set),
+        // so fixtures need a play URL to be visible.
+        web_url: 'https://example.com/blade-runner',
       },
       {
         title: 'The Hangover',
@@ -36,6 +39,7 @@ describe('watchlist_filters SQLite integration', () => {
         genres: ['comedy'],
         moods: ['light'],
         hidden: false,
+        web_url: 'https://example.com/hangover',
       },
       {
         title: 'Hidden Gem',
@@ -45,6 +49,7 @@ describe('watchlist_filters SQLite integration', () => {
         genres: ['comedy'],
         moods: ['light'],
         hidden: true,
+        web_url: 'https://example.com/hidden-gem',
       },
     ]);
   });

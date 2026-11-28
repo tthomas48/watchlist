@@ -3,7 +3,6 @@ const { Model } = require('sequelize');
 module.exports = (sequelize, DataTypes) => {
   class Person extends Model {
     static associate(models) {
-      Person.belongsTo(models.User, { foreignKey: 'userId' });
       Person.belongsToMany(models.Watchable, {
         through: models.WatchablePerson,
         foreignKey: 'personId',
@@ -13,10 +12,6 @@ module.exports = (sequelize, DataTypes) => {
     }
   }
   Person.init({
-    userId: {
-      type: DataTypes.INTEGER,
-      allowNull: false,
-    },
     name: {
       type: DataTypes.STRING,
       allowNull: false,

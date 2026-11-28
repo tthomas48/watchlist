@@ -8,7 +8,7 @@ class Api {
       const returnTo = encodeURIComponent(
         `${window.location.pathname}${window.location.search}`,
       );
-      window.location.href = `/api/login?returnTo=${returnTo}`;
+      window.location.href = `/login?returnTo=${returnTo}`;
       return null;
     }
     if (res.status === 204) {
@@ -465,6 +465,143 @@ class Api {
       withCredentials: true,
     });
     return this.handleResponse(res);
+  }
+
+  // Passwordless auth + account endpoints. Unlike the instance methods above
+  // these are static: the login/register/setup pages render outside the app
+  // shell (no MessageContext), so they surface errors themselves from the
+  // thrown Error's message.
+
+  static async getAuthStatus() {
+    const res = await fetch('/api/auth/status', {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not check account status');
+    }
+    return json;
+  }
+
+  static async setupAccount({ email, displayName }) {
+    const res = await fetch('/api/auth/setup', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, displayName }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'setup failed');
+    }
+    return json;
+  }
+
+  static async register({ email, displayName }) {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, displayName }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'registration failed');
+    }
+    return json;
+  }
+
+  static async requestLoginLink({ email }) {
+    const res = await fetch('/api/auth/link-request', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not send the sign-in link');
+    }
+    return json;
+  }
+
+  // Deliberately skips handleResponse: a 401 here is the "not signed in"
+  // signal for the App auth gate, not a redirect trigger.
+  static async getMe() {
+    const res = await fetch('/api/auth/me', {
+      withCredentials: true,
+    });
+    if (res.status === 401) {
+      return null;
+    }
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load account');
+    }
+    return json;
+  }
+
+  static async logout() {
+    const res = await fetch('/api/auth/logout', {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'sign out failed');
+    }
+    return json;
+  }
+
+  static async changeAccountEmail({ email }) {
+    const res = await fetch('/api/auth/account/email', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not change email');
+    }
+    return json;
+  }
+
+  static async getTokens() {
+    const res = await fetch('/api/tokens', {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load tokens');
+    }
+    return json;
+  }
+
+  static async createToken({ label }) {
+    const res = await fetch('/api/tokens', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not create token');
+    }
+    return json;
+  }
+
+  static async revokeToken(id) {
+    const res = await fetch(`/api/tokens/${id}`, {
+      method: 'DELETE',
+      withCredentials: true,
+    });
+    if (!res.ok) {
+      const json = await Api.parseJson(res);
+      throw new Error(json?.message || 'could not revoke token');
+    }
+    return null;
   }
 }
 export default Api;

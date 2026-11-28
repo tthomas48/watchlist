@@ -1,15 +1,20 @@
 const debug = require('debug')('watchlist:receiver:factory');
-const adb = require('./adb');
-const googletv = require('./googletv');
-const redirect = require('./redirect');
+const Adb = require('./adb');
+const GoogleTV = require('./googletv');
+const Redirect = require('./redirect');
 const ProviderFactory = require('./providers/factory');
 
+/**
+ * One receiver set (adb / device / redirect) per instance. The per-account
+ * registry (api/receivers/registry.js) instantiates one per tenant so each
+ * account's GoogleTV connection is independent.
+ */
 class ReceiverFactory {
   constructor() {
     this.receivers = {
-      adb,
-      googletv,
-      redirect,
+      adb: new Adb(),
+      googletv: new GoogleTV(),
+      redirect: new Redirect(),
     };
   }
 
@@ -54,4 +59,4 @@ class ReceiverFactory {
     return ProviderFactory.getStreamingUrl(homepageUrl);
   }
 }
-module.exports = new ReceiverFactory();
+module.exports = ReceiverFactory;

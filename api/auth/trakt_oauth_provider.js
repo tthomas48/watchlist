@@ -1,119 +1,86 @@
+const debug = require('debug')('watchlist:auth:trakt');
 const passport = require('passport');
 const TraktStrategy = require('passport-trakt').Strategy;
-const AccessTokenStrategy = require('passport-access-token').Strategy;
-const TraktClient = require('../traktclient');
-const ErrorWithStatus = require('../../ErrorWithStatus');
+const { asyncHandler } = require('../route_helpers');
+const { isSafeReturnTo } = require('./return_to');
+const { findAccountByApiToken } = require('./account_tokens');
+const { metaDb } = require('../meta_db');
+const { tenantManager } = require('../tenants/manager');
 
-function isSafeReturnTo(value) {
-  if (!value || typeof value !== 'string') {
-    return false;
-  }
-  if (!value.startsWith('/') || value.startsWith('//')) {
-    return false;
-  }
-  if (/^https?:/i.test(value)) {
-    return false;
-  }
-  return true;
-}
-
+/**
+ * TRANSITIONAL (removed in phase 3 — docs/multitenant/PHASE3_TRAKT_READ_ONLY.md):
+ * Trakt OAuth login. The verify callback find-or-creates a control-plane
+ * Account keyed by trakt_id (email stays null until the owner adds one via
+ * POST /api/auth/account/email) and ensures the tenant DB exists.
+ * Passwordless email links and wl_ API tokens live on AuthProvider.
+ */
 class TraktOauthProvider {
   getClientId() {
-    return this.clientId;
+    return process.env.TRAKT_CLIENT_ID;
   }
 
   getClientSecret() {
-    return this.clientSecret;
+    return process.env.TRAKT_CLIENT_SECRET;
   }
 
-  configure(app, db) {
-    this.clientId = process.env.TRAKT_CLIENT_ID;
-    this.traktClient = new TraktClient(this.clientId);
-    this.clientSecret = process.env.TRAKT_CLIENT_SECRET;
-    const oauthHost = process.env.OAUTH_HOST; // This needs to match your Trakt app settings
+  /**
+   * @param {import('express').Express} app
+   */
+  configure(app) {
+    const oauthHost = process.env.APP_URL || process.env.OAUTH_HOST;
 
-    passport.serializeUser((user, next) => {
-      next(null, user.trakt_id);
+    passport.serializeUser((account, next) => {
+      next(null, account.id);
     });
-    passport.deserializeUser((req, traktUserId, next) => {
-      req.models.User.findOne({ where: { trakt_id: traktUserId } }).then((user) => {
-        next(null, user);
-      }).catch((err) => next(err));
+    passport.deserializeUser((req, accountId, next) => {
+      metaDb().models.Account.findByPk(accountId)
+        .then((account) => next(null, account))
+        .catch((err) => next(err));
     });
 
     app.use(passport.initialize());
     app.use(passport.session());
     passport.use(new TraktStrategy(
       {
-        clientID: this.clientId,
-        clientSecret: this.clientSecret,
+        clientID: this.getClientId(),
+        clientSecret: this.getClientSecret(),
         callbackURL: `${oauthHost}/api/auth/trakt/callback`,
       },
       (async (accessToken, refreshToken, params, profile, done) => {
-        let user = await db.User.findOne({ where: { trakt_id: profile.id } });
-        if (!user) {
-          // eslint-disable-next-line no-underscore-dangle
-          const json = profile._json;
-          user = await db.User.create({
-            trakt_id: profile.id,
-            name: json.name,
-            username: profile.username,
-            private: json.private,
-            vip: json.vip,
-            vip_ep: json.vip_ep,
-            access_token: accessToken,
-            refresh_token: refreshToken,
+        // passport does not await this callback; an unhandled rejection
+        // here would kill the process, so every failure goes to done().
+        try {
+          const { models } = metaDb();
+          let account = await models.Account.findOne({
+            where: { trakt_id: String(profile.id) },
           });
-        } else {
-          user = await user.update({ access_token: accessToken, refresh_token: refreshToken });
+          if (!account) {
+            account = await models.Account.create({
+              trakt_id: String(profile.id),
+              // eslint-disable-next-line no-underscore-dangle
+              trakt_username: profile.username || profile._json?.login || null,
+              // eslint-disable-next-line no-underscore-dangle
+              display_name: profile._json?.name || profile.username || null,
+              trakt_access_token: accessToken,
+              trakt_refresh_token: refreshToken,
+            });
+          } else {
+            await account.update({
+              trakt_access_token: accessToken,
+              trakt_refresh_token: refreshToken,
+              trakt_username: profile.username || account.trakt_username,
+            });
+          }
+          // Ensure the tenant DB exists before the first request resolves it.
+          await tenantManager().forAccount(account.id);
+          debug(`trakt login for account ${account.id}`);
+          return done(null, account);
+        } catch (e) {
+          return done(e);
         }
-        return done(null, user);
       }),
     ));
-    passport.use(new AccessTokenStrategy({
-      tokenField: 'token',
-    }, async (token, done) => {
-      if (!token) {
-        return done(new ErrorWithStatus('no token specified', 401), null);
-      }
-      try {
-        const user = await this.authenticateAccessToken(db, token);
-        return done(null, user);
-      } catch (e) {
-        return done(e, null);
-      }
-    }));
-    this.authenticateAccessToken = this.authenticateAccessToken.bind(this);
-    // Express strips `this` when the method is passed as middleware.
-    this.requireLogin = this.requireLogin.bind(this);
     this.callback = this.callback.bind(this);
-  }
-
-  async authenticateAccessToken(models, token) {
-    if (!token) {
-      throw new ErrorWithStatus('no token specified', 401);
-    }
-    try {
-      await this.traktClient.importToken(token);
-      const profile = await this.traktClient.getProfile();
-      let user = await models.User.findOne({ where: { trakt_id: profile.username } });
-      if (!user) {
-        user = await models.User.create({
-          trakt_id: profile.username,
-          name: profile.name,
-          username: profile.username,
-          private: profile.private,
-          vip: profile.vip,
-          vip_ep: profile.vip_ep,
-          access_token: token,
-        });
-      } else {
-        user = await user.update({ access_token: token });
-      }
-      return user;
-    } catch (e) {
-      throw new ErrorWithStatus(e, 401);
-    }
   }
 
   redirect(req, res) {
@@ -135,29 +102,9 @@ class TraktOauthProvider {
     res.redirect('/');
   }
 
-  async requireLogin(req, res, next) {
-    if (req.user) {
-      next();
-      return;
-    }
-    // Flutter web cannot use cookie jars; accept Trakt Bearer like vote routes.
-    const { parseBearerToken } = require('./require_auth');
-    const token = parseBearerToken(req);
-    if (!token) {
-      res.status(401).send('Unauthorized');
-      return;
-    }
-    try {
-      const user = await this.authenticateAccessToken(req.models, token);
-      req.user = user;
-      next();
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.error('requireLogin bearer auth failed:', e?.message || e);
-      res.status(401).send('Unauthorized');
-    }
-  }
-
+  /**
+   * @param {import('express').Router} apiRouter
+   */
   addRoutes(apiRouter) {
     apiRouter.get('/login', this.redirect);
 
@@ -172,19 +119,34 @@ class TraktOauthProvider {
 
     apiRouter.get(
       '/auth/trakt/callback',
-      passport.authenticate('trakt', { failureRedirect: '/api/login' }),
+      passport.authenticate('trakt', { failureRedirect: '/login' }),
       this.callback,
     );
 
-    apiRouter.post(
-      '/auth/device',
-      passport.authenticate('token', {
-        session: true,
-      }),
-      (req, res) => {
-        res.json();
-      },
-    );
+    // TV transitional: exchange a per-account wl_ API token for a browser
+    // session (Flutter web cannot store bearer state as easily). Superseded
+    // by the phase-6 device flows.
+    apiRouter.post('/auth/device', asyncHandler(async (req, res) => {
+      const raw = String(req.body?.token || '');
+      const resolved = raw ? await findAccountByApiToken(raw) : null;
+      if (!resolved) {
+        res.status(401).json({ ok: false });
+        return;
+      }
+      if (resolved.account.status === 'disabled') {
+        res.status(403).json({ ok: false });
+        return;
+      }
+      await resolved.tokenRow.update({ last_used_at: new Date() });
+      // Regenerate first (session fixation), then log in.
+      await new Promise((resolve, reject) => {
+        req.session.regenerate((err) => (err ? reject(err) : resolve()));
+      });
+      await new Promise((resolve, reject) => {
+        req.login(resolved.account, (err) => (err ? reject(err) : resolve()));
+      });
+      res.json({ ok: true });
+    }));
   }
 }
 module.exports = TraktOauthProvider;

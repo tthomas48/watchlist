@@ -1,25 +1,47 @@
 /* eslint no-underscore-dangle: 0 */
 const dotenv = require('dotenv');
+
 dotenv.config();
 
 const debug = require('debug')('watchlist:routes');
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const ViteExpress = require("vite-express");
+const ViteExpress = require('vite-express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const session = require('express-session');
 const SequelizeStore = require('connect-session-sequelize')(session.Store);
-const TraktOauthProvider = require('./api/auth/trakt_oauth_provider');
-const receiverFactory = require('./receiver/factory');
 
-const db = require('./models');
+const { createMetaDb } = require('./models/meta');
+const { configureMetaDb } = require('./api/meta_db');
+const { configureTenantManager, runPendingMigrations } = require('./api/tenants/manager');
+const { receiverRegistry } = require('./api/receivers/registry');
+const paths = require('./api/paths');
+const TraktOauthProvider = require('./api/auth/trakt_oauth_provider');
+const AuthProvider = require('./api/auth/auth_provider');
 const Api = require('./api/api');
 
 class Server {
-  init(app) {
+  async init(app) {
     this.port = process.env.PORT;
     this.bindHost = process.env.BIND_HOST;
+
+    // Control plane + tenant stores (docs/multitenant/OVERVIEW.md).
+    const dataDir = paths.dataDir();
+    fs.mkdirSync(dataDir, { recursive: true });
+    const meta = createMetaDb({ dataDir });
+    configureMetaDb(meta);
+    await runPendingMigrations(meta.sequelize, path.resolve(__dirname, 'migrations/meta'));
+    configureTenantManager({ dataDir });
+
+    // Optional headless seed: the account's first login arrives by emailed
+    // (or console-printed) link — there are no passwords anywhere.
+    if (process.env.ADMIN_EMAIL && (await meta.models.Account.count()) === 0) {
+      const email = String(process.env.ADMIN_EMAIL).trim().toLowerCase();
+      await meta.models.Account.create({ email, role: 'admin' });
+      debug(`Seeded admin account for ${email}`);
+    }
 
     app.use(cors());
     app.use(express.json());
@@ -28,11 +50,11 @@ class Server {
       secret: process.env.SESSION_SECRET,
       resave: false,
       saveUninitialized: false,
-      maxAge: 604800000, // one weeks
+      maxAge: 604800000, // one week
       rolling: true,
       cookie: { secure: 'auto' },
       store: new SequelizeStore({
-        db: db.sequelize,
+        db: meta.sequelize,
         tableName: 'Sessions',
       }),
     };
@@ -42,48 +64,19 @@ class Server {
       // Embedded contexts (e.g. a Home Assistant panel iframe) are third-party:
       // modern browsers and Android WebView only carry the session cookie there
       // when it is marked SameSite=None; Secure. Anything else is treated as
-      // SameSite=Lax and dropped inside the iframe, which 401s the SPA and
-      // bounces it back into the Trakt OAuth redirect loop.
-      sessionSettings.cookie.secure = true; // serve secure cookies
+      // SameSite=Lax and dropped inside the iframe, which 401s the SPA.
+      sessionSettings.cookie.secure = true;
       sessionSettings.cookie.sameSite = 'none';
     }
     app.use(session(sessionSettings));
-    app.use((req, res, next) => {
-      if (!req.models) {
-        req.models = db;
-      }
-      if (!req.sequelize) {
-        req.sequelize = db.sequelize;
-      }
-      next();
-    });
-    const oauthProvider = new TraktOauthProvider();
-    oauthProvider.configure(app, db);
 
-    const settingsPromise = db.Settings.findOne();
-    settingsPromise.then((settings) => {
-      receiverFactory.init(settings);
-    });
+    const traktProvider = new TraktOauthProvider();
+    const authProvider = new AuthProvider({ traktProvider });
+    authProvider.configure(app);
 
-    const api = new Api(oauthProvider, receiverFactory);
+    const api = new Api(authProvider, receiverRegistry());
     const apiRouter = new express.Router();
     app.use('/api', api.addRoutes(apiRouter));
-
-
-    //   if (process.env.REACT_DEV_SERVER === 'true') {
-    //     // this starts the server through react-scripts
-    //     // src/setupProxy.js adds all the routes to the dev server
-    //     (async () => {
-    //       require('react-app-rewired/scripts/start');
-    //     })();
-    //   } else {
-    // if(process.env.NODE_ENV === 'production') {
-    //   app.use(express.static(path.resolve(`${__dirname}/build/`)));
-    //   app.get('/*', (req, res) => {
-    //     res.sendFile(path.resolve(`${__dirname}/build/index.html`));
-    //   });
-    // }
-    //   }
   }
 
   listen(app) {

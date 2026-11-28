@@ -11,14 +11,17 @@ function defaultReceiversEnabledJson() {
   return JSON.stringify(recv);
 }
 
-async function getOrCreateUserStreamingAccess(models, userId) {
-  const existing = await models.UserStreamingAccess.findOne({ where: { userId } });
+/**
+ * The streaming-access profile is a singleton row in the tenant DB (the DB
+ * itself is owner-scoped).
+ */
+async function getOrCreateUserStreamingAccess(models) {
+  const existing = await models.UserStreamingAccess.findOne();
   if (existing) {
     return existing;
   }
   const country = (process.env.STREAMING_AVAILABILITY_COUNTRY || 'us').trim().toLowerCase();
   return models.UserStreamingAccess.create({
-    userId,
     country,
     directServiceIds: '[]',
     addonsByHost: '{}',

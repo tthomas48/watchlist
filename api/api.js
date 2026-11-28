@@ -50,6 +50,7 @@ const mountTrailerRoutes = require('./routes/trailer');
 const mountPeopleRoutes = require('./routes/people');
 const { normalizeTrailerField } = require('./trailer');
 const posterServe = require('./poster_serve');
+
 const {
   serveWatchablePoster,
   localPosterIsDefaultPlaceholder,
@@ -99,9 +100,9 @@ function parseOptionalIntQuery(value, bounds = {}) {
 }
 
 class Api {
-  constructor(authProvider, receiverFactory) {
+  constructor(authProvider, receiverRegistry) {
     this.authProvider = authProvider;
-    this.receiverFactory = receiverFactory;
+    this.receivers = receiverRegistry;
     // we would only expect this in tests
     if (this.authProvider && this.authProvider.getClientId) {
       this.traktClient = new TraktClient(
@@ -134,12 +135,12 @@ class Api {
             episode.watched = true;
             await episode.save();
           }
-          await this.traktClient.setWatched(req.user.trakt_id, 'episode', nextUnwatchedId);
+          await this.traktClient.setWatched(req.account.trakt_id, 'episode', nextUnwatchedId);
         }
       } else if (!watchable.local) {
         debug(`Auto-advancing ${watchable.title}`);
         await this.traktClient.setWatched(
-          req.user.trakt_id,
+          req.account.trakt_id,
           watchable.media_type,
           watchable.trakt_id,
         );
@@ -165,7 +166,11 @@ class Api {
       err.status = 400;
       throw err;
     }
-    const receiver = this.receiverFactory.getReceiver(serviceType);
+    const receiverFactory = await this.receivers.forAccount(
+      req.account.id,
+      req.tenant.models,
+    );
+    const receiver = receiverFactory.getReceiver(serviceType);
     debug(`Playing ${uri} with ${serviceType}`);
     const playResponse = await receiver.play(uri);
     if (playResponse.result) {
@@ -315,8 +320,9 @@ class Api {
    * When traktItems from getListItems is provided, prefer embedded images.poster on those rows.
    */
   async prefetchMissingPosters(req, traktListId, traktItems = null) {
-    const token = req.user?.access_token;
-    if (!token) {
+    const token = req.account?.trakt_access_token;
+    const accountId = req.account?.id;
+    if (!token || accountId == null) {
       return;
     }
     let watchables;
@@ -345,7 +351,7 @@ class Api {
         // eslint-disable-next-line no-continue
         continue;
       }
-      const fullPath = localPosterPath(w.id);
+      const fullPath = localPosterPath(w.id, accountId);
       const haveRealPoster = fs.existsSync(fullPath) && !localPosterIsDefaultPlaceholder(fullPath);
       if (haveRealPoster) {
         // eslint-disable-next-line no-continue
@@ -364,7 +370,7 @@ class Api {
           continue;
         }
         // eslint-disable-next-line no-await-in-loop
-        await posterServe.downloadPosterToLocal(w, url);
+        await posterServe.downloadPosterToLocal(w, url, accountId);
       } catch (e) {
         debug(`prefetch poster failed watchable ${w.id}: ${e.message}`);
       }
@@ -471,10 +477,6 @@ class Api {
    * Best-effort MotN subscription snapshots + play-URL backfill (cap MotN per refresh).
    */
   async syncStaleStreamingSnapshots(req, traktListId, { maxItems = 15 } = {}) {
-    const userId = req.user?.id;
-    if (!userId) {
-      return;
-    }
     let watchables;
     try {
       watchables = await req.models.Watchable.findAll({ where: { trakt_list_id: traktListId } });
@@ -503,7 +505,7 @@ class Api {
       }
       try {
         // eslint-disable-next-line no-await-in-loop
-        const out = await refreshWatchableStreamingSnapshot(req.models, userId, w);
+        const out = await refreshWatchableStreamingSnapshot(req.models, w);
         if (out?.ok) {
           refreshed += 1;
         }
@@ -526,13 +528,16 @@ class Api {
 
   async refresh(req, traktListUserId, traktListId, existingWatchables) {
     let error = null;
-    await singleflight.Do(traktListId, async () => {
+    // Keyed per account: two tenants following the same public Trakt list
+    // must not coalesce into one execution.
+    const flightKey = `${req.account?.id ?? 'none'}:${traktListId}`;
+    await singleflight.Do(flightKey, async () => {
       try {
         debug('performing refresh');
         // do this first so we don't keep refreshing if there's an error
         await this.touchRefresh(req.models, traktListId);
         const tasks = [];
-        await this.traktClient.importToken(req.user.access_token);
+        await this.traktClient.importToken(req.account.trakt_access_token);
         const traktItems = await this.traktClient.getListItems(traktListId, traktListUserId);
 
         // 2. find all that no longer exist in watchables
@@ -595,8 +600,10 @@ class Api {
     this.authProvider.addRoutes(apiRouter);
 
     apiRouter.get('/logout', (req, res) => {
-      req.logout();
-      res.redirect('/');
+      // Clears both the native accountId and any passport session identity.
+      req.session.destroy(() => {
+        res.redirect('/');
+      });
     });
 
     apiRouter.get('/notifications/:trakt_list_id/', this.authProvider.requireLogin, async (req, res) => {
@@ -650,10 +657,10 @@ class Api {
 
     apiRouter.get('/lists', this.authProvider.requireLogin, async (req, res) => {
       try {
-        const { user } = req;
-        await this.traktClient.importToken(user.access_token);
-        const response = await this.traktClient.getLists(user.trakt_id);
-        const response2 = await this.traktClient.getCollaborations(user.trakt_id);
+        const { account } = req;
+        await this.traktClient.importToken(account.trakt_access_token);
+        const response = await this.traktClient.getLists(account.trakt_id);
+        const response2 = await this.traktClient.getCollaborations(account.trakt_id);
         const result = response.concat(response2);
         res.json(result);
       } catch (e) {
@@ -693,7 +700,7 @@ class Api {
           mediaType: type,
           country,
         });
-        const accessRow = await getOrCreateUserStreamingAccess(req.models, req.user.id);
+        const accessRow = await getOrCreateUserStreamingAccess(req.models);
         logCountryMismatch(
           accessRow.country,
           process.env.STREAMING_AVAILABILITY_COUNTRY || 'us',
@@ -720,7 +727,7 @@ class Api {
           res.status(400).json({ ok: false, reason: 'missing_ids', message: 'imdb_id or tmdb_id required' });
           return;
         }
-        const accessRow = await getOrCreateUserStreamingAccess(req.models, req.user.id);
+        const accessRow = await getOrCreateUserStreamingAccess(req.models);
         const country = (accessRow.country
           || process.env.STREAMING_AVAILABILITY_COUNTRY
           || 'us').trim().toLowerCase();
@@ -757,7 +764,7 @@ class Api {
           res.status(404).json({ ok: false, reason: 'not_found', message: 'watchable not found' });
           return;
         }
-        const out = await refreshWatchableStreamingSnapshot(req.models, req.user.id, watchable);
+        const out = await refreshWatchableStreamingSnapshot(req.models, watchable);
         if (!out.ok) {
           const status = out.reason === 'not_configured' ? 503
             : out.reason === 'missing_ids' ? 400
@@ -793,7 +800,7 @@ class Api {
         const pagination = limit != null || page != null;
         const preferRecommended = parseBoolQuery(req.query.preferRecommended, false);
 
-        await this.traktClient.importToken(req.user.access_token);
+        await this.traktClient.importToken(req.account.trakt_access_token);
         let results = await this.traktClient.searchText(q, type, {
           fields,
           limit,
@@ -867,7 +874,7 @@ class Api {
           }
           const traktListId = req.params.trakt_list_id;
           const traktListUserId = req.params.trakt_list_user_id;
-          await this.traktClient.importToken(req.user.access_token);
+          await this.traktClient.importToken(req.account.trakt_access_token);
           const body = type === 'show'
             ? { shows: [{ ids: { trakt: Number(traktId) } }] }
             : { movies: [{ ids: { trakt: Number(traktId) } }] };
@@ -947,7 +954,7 @@ class Api {
         settings.googletv_port = newSettings.googletv_port;
       }
       const saved = await settings.save();
-      await this.receiverFactory.update(saved);
+      await this.receivers.updateForAccount(req.account.id, req.tenant.models, saved);
       res.json(saved);
     });
 
@@ -998,7 +1005,7 @@ class Api {
         res.status(500).json({ error: 'player has not been configured' });
         return;
       }
-      await this.receiverFactory.update(settings);
+      await this.receivers.updateForAccount(req.account.id, req.tenant.models, settings);
       res.json({});
     });
 
@@ -1010,7 +1017,7 @@ class Api {
         const watchable = req.models.Watchable.build(watchablesCreate);
         await watchable.save();
         if (personIds !== undefined) {
-          await setWatchablePeople(req.models, watchable.id, personIds, req.user.id);
+          await setWatchablePeople(req.models, watchable.id, personIds);
         }
         const withPeople = await req.models.Watchable.findOne({
           where: { id: watchable.id },
@@ -1067,14 +1074,16 @@ class Api {
         const slug = watchable.trakt_list_user_slug != null
           ? String(watchable.trakt_list_user_slug).trim()
           : '';
-        const listOwner = slug || (req.user.username != null ? String(req.user.username).trim() : '');
+        const listOwner = slug || (req.account.trakt_username != null
+          ? String(req.account.trakt_username).trim()
+          : '');
         if (!listOwner) {
           res.status(400).json({
             message: 'cannot determine Trakt list owner; refresh the watchlist once or log in again',
           });
           return;
         }
-        await this.traktClient.importToken(req.user.access_token);
+        await this.traktClient.importToken(req.account.trakt_access_token);
         const body = watchable.media_type === 'show'
           ? { shows: [{ ids: { trakt: Number(watchable.trakt_id) } }] }
           : { movies: [{ ids: { trakt: Number(watchable.trakt_id) } }] };
@@ -1119,7 +1128,6 @@ class Api {
             req.models,
             watchable.id,
             watchableUpdate.personIds,
-            req.user.id,
           );
         }
         if (
@@ -1128,7 +1136,7 @@ class Api {
           && isStreamingSnapshotStale(watchable.streaming_checked_at)
         ) {
           try {
-            await refreshWatchableStreamingSnapshot(req.models, req.user.id, watchable);
+            await refreshWatchableStreamingSnapshot(req.models, watchable);
           } catch (snapErr) {
             debug(`streaming snapshot after save failed watchable ${watchable.id}: ${snapErr.message}`);
           }
@@ -1170,8 +1178,8 @@ class Api {
         tasks.push(episode.save());
         if (episode.watched) {
           tasks.push((async () => {
-            await this.traktClient.importToken(req.user.access_token);
-            await this.traktClient.setWatched(req.user.trakt_id, 'episode', episode.trakt_id);
+            await this.traktClient.importToken(req.account.trakt_access_token);
+            await this.traktClient.setWatched(req.account.trakt_id, 'episode', episode.trakt_id);
           })());
         }
         await Promise.all(tasks);
@@ -1198,7 +1206,7 @@ class Api {
 
     apiRouter.get('/streaming/access', this.authProvider.requireLogin, async (req, res) => {
       try {
-        const row = await getOrCreateUserStreamingAccess(req.models, req.user.id);
+        const row = await getOrCreateUserStreamingAccess(req.models);
         res.json(parseAccessResponse(row));
       } catch (e) {
         this.handleError(res, e);
@@ -1207,7 +1215,7 @@ class Api {
 
     apiRouter.put('/streaming/access', this.authProvider.requireLogin, async (req, res) => {
       try {
-        const row = await getOrCreateUserStreamingAccess(req.models, req.user.id);
+        const row = await getOrCreateUserStreamingAccess(req.models);
         const serialized = serializePutBody(req.body || {});
         row.country = serialized.country;
         row.directServiceIds = serialized.directServiceIds;
@@ -1224,7 +1232,11 @@ class Api {
       const { button } = req.params;
       const serviceType = req.params.service_type;
 
-      const provider = this.receiverFactory.getReceiver(serviceType);
+      const providerFactory = await this.receivers.forAccount(
+        req.account.id,
+        req.tenant.models,
+      );
+      const provider = providerFactory.getReceiver(serviceType);
       await provider.pushButton(button);
       res.status(200).json('ok');
     });
@@ -1244,7 +1256,7 @@ class Api {
           return;
         }
 
-        await this.traktClient.importToken(req.user.access_token);
+        await this.traktClient.importToken(req.account.trakt_access_token);
 
         const idNum = Number(parseTraktIdParam(req.params.trakt_id));
         const type = normalizeTraktPosterMediaType(req.params.media_type);
@@ -1297,19 +1309,36 @@ class Api {
     });
 
     apiRouter.get('/img/:watchable_id', this.authProvider.requireLogin, async (req, res) => {
+      // Numeric-only: the id becomes a filesystem path segment, so it must
+      // never contain traversal characters. Invalid ids fall through to the
+      // placeholder (matching legacy behavior for garbage ids).
+      const watchableId = Math.trunc(Number(req.params.watchable_id));
+      if (!Number.isFinite(watchableId) || watchableId <= 0) {
+        await posterServe.serveWatchablePoster(res, {
+          models: req.models,
+          watchableId: -1,
+          accountId: req.account.id,
+        });
+        return;
+      }
       await serveWatchablePoster(res, {
         models: req.models,
-        watchableId: req.params.watchable_id,
+        watchableId,
         traktClient: this.traktClient,
-        user: req.user,
+        account: req.account,
       });
     });
 
     apiRouter.post('/img/:watchable_id', this.authProvider.requireLogin, async (req, res) => {
       try {
+        const watchableId = Math.trunc(Number(req.params.watchable_id));
+        if (!Number.isFinite(watchableId) || watchableId <= 0) {
+          res.status(400).json({ message: 'watchable id must be a positive integer' });
+          return;
+        }
         const { imageUrl } = req.body;
-        const imagePath = path.join(__dirname, '../data/img/local/');
-        const fileName = `${req.params.watchable_id}.jpg`;
+        const imagePath = posterServe.ensureLocalImageDir(req.account.id);
+        const fileName = `${watchableId}.jpg`;
         const fullPath = path.join(imagePath, fileName);
         debug(`Downloading ${imageUrl} to ${fullPath}`);
 
@@ -1343,7 +1372,6 @@ class Api {
 
     mountVoteSessionRoutes(apiRouter, {
       authProvider: this.authProvider,
-      receiverFactory: this.receiverFactory,
       traktClient: this.traktClient,
       playWatchable: (req, serviceType, watchable) => this.playWatchable(req, serviceType, watchable),
     });

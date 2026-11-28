@@ -26,4 +26,4 @@ class GoogleTV {
     // NOOP;
   }
 }
-module.exports = new GoogleTV();
+module.exports = GoogleTV;

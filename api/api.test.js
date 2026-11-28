@@ -255,7 +255,7 @@ describe('api', () => {
         ]),
       };
       const req = {
-        user: { access_token: 'token' },
+        account: { id: 7, trakt_access_token: 'token' },
         models: {
           GenreMoodMap: { findAll: jest.fn().mockResolvedValue([]) },
         },
@@ -288,16 +288,26 @@ describe('api', () => {
 
   describe('prefetchMissingPosters', () => {
     const fs = require('fs');
+    const os = require('os');
     const path = require('path');
     const posterServe = require('./poster_serve');
     const posterHelper = require('./poster_helper');
 
     const listId = 'list-1';
-    const localDir = path.join(__dirname, '../data/img/local');
-    const traktDir = path.join(__dirname, '../data/img/trakt');
+    let localDir;
+
+    beforeAll(() => {
+      localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'posters-local-'));
+    });
+
+    afterAll(() => {
+      posterServe.setLocalImageDir(null);
+      fs.rmSync(localDir, { recursive: true, force: true });
+    });
 
     beforeEach(() => {
       jest.restoreAllMocks();
+      posterServe.setLocalImageDir(localDir);
     });
 
     afterEach(() => {
@@ -306,10 +316,6 @@ describe('api', () => {
         if (fs.existsSync(p)) {
           fs.unlinkSync(p);
         }
-      }
-      const traktPath = path.join(traktDir, 'movie_901.jpg');
-      if (fs.existsSync(traktPath)) {
-        fs.unlinkSync(traktPath);
       }
     });
 
@@ -320,7 +326,7 @@ describe('api', () => {
         { id: 901, trakt_id: '901', media_type: 'movie', trakt_list_id: listId },
       ];
       const req = {
-        user: { access_token: 'token' },
+        account: { id: 7, trakt_access_token: 'token' },
         models: { Watchable: { findAll: jest.fn().mockResolvedValue(watchables) } },
       };
       const listItem = {
@@ -343,6 +349,7 @@ describe('api', () => {
       expect(downloadSpy).toHaveBeenCalledWith(
         watchables[0],
         'https://media.trakt.tv/images/movies/000/000/901/posters/medium/a.jpg',
+        7,
       );
     });
 
@@ -352,7 +359,7 @@ describe('api', () => {
       const api = new Api();
       api.traktClient = { importToken: jest.fn().mockResolvedValue(undefined) };
       const req = {
-        user: { access_token: 'token' },
+        account: { id: 7, trakt_access_token: 'token' },
         models: {
           Watchable: {
             findAll: jest.fn().mockResolvedValue([
@@ -381,7 +388,7 @@ describe('api', () => {
       };
       const watchable = { id: 903, trakt_id: '903', media_type: 'movie', trakt_list_id: listId };
       const req = {
-        user: { access_token: 'token' },
+        account: { id: 7, trakt_access_token: 'token' },
         models: { Watchable: { findAll: jest.fn().mockResolvedValue([watchable]) } },
       };
       const downloadSpy = jest.spyOn(posterServe, 'downloadPosterToLocal').mockResolvedValue(
@@ -390,14 +397,14 @@ describe('api', () => {
 
       await api.prefetchMissingPosters(req, listId, null);
 
-      expect(downloadSpy).toHaveBeenCalledWith(watchable, 'https://example.com/fixed.jpg');
+      expect(downloadSpy).toHaveBeenCalledWith(watchable, 'https://example.com/fixed.jpg', 7);
     });
 
     it('skips items without trakt_id', async () => {
       const api = new Api();
       api.traktClient = { importToken: jest.fn().mockResolvedValue(undefined) };
       const req = {
-        user: { access_token: 'token' },
+        account: { id: 7, trakt_access_token: 'token' },
         models: {
           Watchable: {
             findAll: jest.fn().mockResolvedValue([
@@ -420,7 +427,7 @@ describe('api', () => {
 
     function buildReq(watchables) {
       return {
-        user: { access_token: 'token' },
+        account: { id: 7, trakt_access_token: 'token' },
         models: {
           Watchable: {
             findAll: jest.fn().mockResolvedValue(watchables),

@@ -57,7 +57,7 @@ describe('trailer routes', () => {
     const res = await invokeGetHandler(apiRouter, '/watchables/:id/trailer', {
       params: { id: '1' },
       models: { Watchable: { findByPk: jest.fn().mockResolvedValue(watchable) } },
-      user: { access_token: 'tok' },
+      account: { trakt_access_token: 'tok' },
     });
     expect(res.body).toEqual({ trailerUrl: 'https://youtu.be/cached' });
     expect(watchable.save).not.toHaveBeenCalled();
@@ -91,7 +91,7 @@ describe('trailer routes', () => {
     const res = await invokeGetHandler(apiRouter, '/watchables/:id/trailer', {
       params: { id: '9' },
       models: { Watchable: { findByPk: jest.fn().mockResolvedValue(watchable) } },
-      user: { access_token: 'tok' },
+      account: { trakt_access_token: 'tok' },
     });
     expect(traktClient.importToken).toHaveBeenCalledWith('tok');
     expect(getVideos).toHaveBeenCalledWith('movie', '123');
@@ -119,7 +119,7 @@ describe('trailer routes', () => {
     const res = await invokeGetHandler(apiRouter, '/watchables/:id/trailer', {
       params: { id: '2' },
       models: { Watchable: { findByPk: jest.fn().mockResolvedValue(watchable) } },
-      user: { access_token: 'tok' },
+      account: { trakt_access_token: 'tok' },
     });
     expect(res.body).toEqual({ trailerUrl: null });
     expect(watchable.save).not.toHaveBeenCalled();

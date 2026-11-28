@@ -7,9 +7,9 @@ const {
 } = require('./poster_trakt_cache');
 
 describe('poster_trakt_cache', () => {
-  it('builds disk path under data/img/trakt', () => {
+  it('builds disk path under the shared trakt cache dir (DATA_DIR/img/trakt)', () => {
     const p = traktPosterDiskPath('movie', 1333279);
-    expect(p).toContain(`${path.sep}data${path.sep}img${path.sep}trakt${path.sep}`);
+    expect(p).toBe(path.join(process.env.DATA_DIR || 'data', 'img', 'trakt', 'movie_1333279.jpg'));
     expect(path.basename(p)).toBe('movie_1333279.jpg');
   });
 

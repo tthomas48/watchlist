@@ -31,7 +31,7 @@ function generateSessionCode(length = 6) {
 }
 
 function buildJoinUrl(code) {
-  const base = (process.env.OAUTH_HOST || '').replace(/\/$/, '');
+  const base = (process.env.APP_URL || process.env.OAUTH_HOST || '').replace(/\/$/, '');
   return `${base}/vote/${code}`;
 }
 
@@ -176,7 +176,7 @@ class VoteSessionService {
   }
 
   async createSession({
-    hostUserId, traktListId, traktListUserSlug, serviceType = 'adb-googletv',
+    traktListId, traktListUserSlug, serviceType = 'adb-googletv',
     genre = null, mood = null, decade = null, media_type: mediaType = null, q = null,
     personId = null,
     video_store: videoStore = false,
@@ -217,7 +217,6 @@ class VoteSessionService {
       code,
       trakt_list_id: traktListId,
       trakt_list_user_slug: traktListUserSlug,
-      host_user_id: hostUserId,
       status: STATUS.LOBBY,
       phase: null,
       service_type: serviceType,
@@ -316,7 +315,7 @@ class VoteSessionService {
       throw err;
     }
 
-    const phase = session.phase;
+    const { phase } = session;
     let targetWatchableId = watchableId;
 
     if (phase === PHASE.ROUND1) {

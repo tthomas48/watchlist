@@ -1,32 +1,50 @@
 const fs = require('fs');
 const path = require('path');
+const paths = require('./paths');
 
-let peopleImageDir = path.join(__dirname, '../data/img/people/');
+let peopleImageDirOverride = null;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const ALLOWED_AVATAR_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
-function getPeopleImageDir() {
-  return peopleImageDir;
+/**
+ * Per-account avatar directory. An override (tests) wins over the default
+ * tenant-scoped path.
+ * @param {number|string} accountId
+ */
+function peopleImageDirFor(accountId) {
+  if (peopleImageDirOverride) {
+    return peopleImageDirOverride;
+  }
+  return paths.tenantPeopleImgDir(accountId);
 }
 
+/**
+ * Test seam: force the avatar directory regardless of account.
+ * @param {string|null} dir
+ */
 function setPeopleImageDir(dir) {
-  peopleImageDir = dir;
+  peopleImageDirOverride = dir;
 }
 
-function ensurePeopleImageDir() {
-  if (!fs.existsSync(peopleImageDir)) {
-    fs.mkdirSync(peopleImageDir, { recursive: true });
+function getPeopleImageDir(accountId) {
+  return peopleImageDirFor(accountId);
+}
+
+function ensurePeopleImageDir(accountId) {
+  const dir = peopleImageDirFor(accountId);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
   }
 }
 
-function localAvatarPath(personId, ext = '.jpg') {
-  return path.join(peopleImageDir, `${personId}${ext}`);
+function localAvatarPath(accountId, personId, ext = '.jpg') {
+  return path.join(peopleImageDirFor(accountId), `${personId}${ext}`);
 }
 
-function findLocalAvatarPath(personId) {
+function findLocalAvatarPath(accountId, personId) {
   const extensions = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
   return extensions
-    .map((ext) => localAvatarPath(personId, ext))
+    .map((ext) => localAvatarPath(accountId, personId, ext))
     .find((candidate) => fs.existsSync(candidate)) || null;
 }
 
@@ -35,14 +53,20 @@ function isExternalAvatarUrl(value) {
   return /^https?:\/\//i.test(value.trim());
 }
 
+function isLocalAvatarValue(value) {
+  return Boolean(value) && typeof value === 'string' && value.startsWith('people/');
+}
+
 /**
  * Public avatar URL for browse (snake) or vote (camel) payloads.
- * Prefer local file → `/api/img/people/:id`; else stored http(s) URL; else null.
+ * Local files are recorded on the person row as `people/{personId}{ext}`;
+ * the serve route does the filesystem lookup (and 404s if the file is gone),
+ * so no account context is needed here.
  */
 function resolveAvatarUrl(person) {
   if (!person) return null;
   const { id } = person;
-  if (id != null && findLocalAvatarPath(id)) {
+  if (id != null && isLocalAvatarValue(person.avatar)) {
     return `/api/img/people/${id}`;
   }
   if (isExternalAvatarUrl(person.avatar)) {
@@ -90,19 +114,20 @@ function normalizePersonIds(personIds) {
 }
 
 /**
- * Replace recommenders on a watchable. Validates all personIds belong to userId.
+ * Replace recommenders on a watchable. All personIds must exist — the
+ * tenant DB is already owner-scoped, so no user filter is needed.
  */
-async function setWatchablePeople(models, watchableId, personIds, userId) {
+async function setWatchablePeople(models, watchableId, personIds) {
   const ids = normalizePersonIds(personIds);
   if (ids === null) {
     return;
   }
   if (ids.length) {
-    const owned = await models.Person.findAll({
-      where: { id: ids, userId },
+    const existing = await models.Person.findAll({
+      where: { id: ids },
       attributes: ['id'],
     });
-    if (owned.length !== ids.length) {
+    if (existing.length !== ids.length) {
       const err = new Error('one or more personIds are invalid');
       err.status = 400;
       throw err;
@@ -116,21 +141,20 @@ async function setWatchablePeople(models, watchableId, personIds, userId) {
   }
 }
 
-async function listPeopleForUser(models, userId) {
+async function listPeople(models) {
   const rows = await models.Person.findAll({
-    where: { userId },
     order: [['name', 'ASC'], ['id', 'ASC']],
   });
   return rows.map(serializePerson);
 }
 
-async function findOwnedPerson(models, userId, personId) {
+async function findPerson(models, personId) {
   return models.Person.findOne({
-    where: { id: personId, userId },
+    where: { id: personId },
   });
 }
 
-async function createPerson(models, userId, { name, avatarUrl }) {
+async function createPerson(models, { name, avatarUrl }) {
   const trimmed = String(name || '').trim();
   if (!trimmed) {
     const err = new Error('name is required');
@@ -139,15 +163,14 @@ async function createPerson(models, userId, { name, avatarUrl }) {
   }
   const avatar = isExternalAvatarUrl(avatarUrl) ? String(avatarUrl).trim() : null;
   const person = await models.Person.create({
-    userId,
     name: trimmed,
     avatar,
   });
   return serializePerson(person);
 }
 
-async function updatePerson(models, userId, personId, patch = {}) {
-  const person = await findOwnedPerson(models, userId, personId);
+async function updatePerson(models, personId, patch = {}) {
+  const person = await findPerson(models, personId);
   if (!person) {
     return null;
   }
@@ -176,12 +199,12 @@ async function updatePerson(models, userId, personId, patch = {}) {
   return serializePerson(person);
 }
 
-async function deletePerson(models, userId, personId) {
-  const person = await findOwnedPerson(models, userId, personId);
+async function deletePerson(models, accountId, personId) {
+  const person = await findPerson(models, personId);
   if (!person) {
     return false;
   }
-  const localPath = findLocalAvatarPath(personId);
+  const localPath = findLocalAvatarPath(accountId, personId);
   await models.WatchablePerson.destroy({ where: { personId } });
   await person.destroy();
   if (localPath && fs.existsSync(localPath)) {
@@ -204,8 +227,8 @@ function extForMime(mime) {
   }
 }
 
-async function savePersonAvatarFile(models, userId, personId, file) {
-  const person = await findOwnedPerson(models, userId, personId);
+async function savePersonAvatarFile(models, accountId, personId, file) {
+  const person = await findPerson(models, personId);
   if (!person) {
     return null;
   }
@@ -224,14 +247,14 @@ async function savePersonAvatarFile(models, userId, personId, file) {
     err.status = 400;
     throw err;
   }
-  ensurePeopleImageDir();
+  ensurePeopleImageDir(accountId);
   // Remove any prior extension variants
-  const existing = findLocalAvatarPath(personId);
+  const existing = findLocalAvatarPath(accountId, personId);
   if (existing) {
     fs.unlinkSync(existing);
   }
   const ext = extForMime(file.mimetype);
-  const dest = localAvatarPath(personId, ext);
+  const dest = localAvatarPath(accountId, personId, ext);
   fs.writeFileSync(dest, file.buffer);
   person.avatar = `people/${personId}${ext}`;
   await person.save();
@@ -284,8 +307,8 @@ module.exports = {
   serializeRecommenderCamel,
   normalizePersonIds,
   setWatchablePeople,
-  listPeopleForUser,
-  findOwnedPerson,
+  listPeople,
+  findPerson,
   createPerson,
   updatePerson,
   deletePerson,

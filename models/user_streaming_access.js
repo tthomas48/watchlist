@@ -2,16 +2,12 @@ const { Model } = require('sequelize');
 
 module.exports = (sequelize, DataTypes) => {
   class UserStreamingAccess extends Model {
-    static associate(models) {
-      UserStreamingAccess.belongsTo(models.User, { foreignKey: 'userId' });
+    static associate(/* models */) {
+      // A tenant DB has exactly one owner; the streaming-access profile is a
+      // singleton row scoped by the database itself.
     }
   }
   UserStreamingAccess.init({
-    userId: {
-      type: DataTypes.INTEGER,
-      allowNull: false,
-      unique: true,
-    },
     country: {
       type: DataTypes.STRING,
       allowNull: false,
