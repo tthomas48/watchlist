@@ -29,6 +29,7 @@ Copy [.env.example](.env.example) to `.env` for local runs or for the `docker ru
 
 ### Roadmap (from project plans)
 
+- **Multi-tenant / hosted service:** the full plan set lives in [docs/multitenant/](./multitenant/OVERVIEW.md) — control-plane + per-user SQLite DBs, passwordless auth (email login links, passkeys), local lists replacing Trakt, device login for TV clients (Android TV / Roku / Apple TV).
 - **Provider deep links / `web_url`:** see the provider-deep-link-automation plan in-repo.
 
 
