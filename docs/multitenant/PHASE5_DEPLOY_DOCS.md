@@ -26,6 +26,15 @@ up to date with everything above (including committing this plan set to
      your TV).
   5. TV app sign-in via the phase-6 device flow (or Settings → API tokens
      for manual token entry).
+- README **Upgrading from the single-user version**: pull the new image and
+  visit the site — the first-run wizard detects the legacy DB and converts
+  it in the browser (enter your email, click the emailed/console link;
+  [phase 2 §8](./PHASE2_LOCAL_LISTS.md)). `scripts/migrate-single-user.js`
+  stays documented for headless installs and custom `--legacy-db` paths.
+- Local crontab example for non-Docker self-hosts wanting automatic badges:
+  `0 4 * * * cd /opt/watchlist && node scripts/episode-sweep.js`.
+  Unscheduled installs still get badges via the in-app "Check for new
+  episodes" button — the README says so explicitly.
 - `docs/BUSINESS_LOGIC.md` final pass: refresh section (rewritten in phase
   2), settings-per-account, device tokens.
 
@@ -49,6 +58,11 @@ up to date with everything above (including committing this plan set to
   4. `node scripts/trakt-app-auth.js` once; verify
      `/api/capabilities → { traktAppConfigured: true }`.
   5. Open signup; monitor rate limits + Trakt budget note (phase 3).
+- **Episode sweep scheduling** (phase 3's script): a compose sidecar runs
+  `node scripts/episode-sweep.js` daily at e.g. 04:00 (supercronic, or
+  host cron with `docker compose run --rm app node scripts/episode-sweep.js`);
+  a non-zero exit trips the sidecar's restart/alerting. Unscheduled
+  installs fall back to the in-app check button.
 - Admin runbook: `POST /api/admin/accounts/:id/disable`, backups via file
   copy, Sentry alerts.
 
@@ -73,7 +87,8 @@ up to date with everything above (including committing this plan set to
   instance" line — it's the future local-agent story for hosted ADB.
 - `.env.example` final rewrite (see the overview's env table).
 - Release notes per phase (semver bump each): migration steps, the phase-3
-  cutover checklist, phase-1 conversion command.
+  cutover checklist, the phase-1 conversion wizard (CLI fallback for
+  headless), the phase-3 sweep scheduling recipe.
 
 ## 5. Acceptance criteria
 
@@ -84,3 +99,6 @@ up to date with everything above (including committing this plan set to
   local install.
 - No doc references Trakt login or `AUTOMATION_*`; docs match the shipped
   env table.
+- The daily episode sweep is scheduled in `compose.hosted.yml` and documented
+  for local self-hosts; an unscheduled install still gets badges via the
+  in-app check button.

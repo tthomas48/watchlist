@@ -4,9 +4,13 @@ Status: **Planned**. Depends on: [Phase 1](./PHASE1_FOUNDATION.md).
 
 **Goal:** lists become first-class rows in the user's own DB. Adding, removing,
 and watched state are pure local operations. The entire 24h Trakt refresh
-pipeline is deleted; "new episodes" becomes an explicit, on-demand check.
-Trakt remains the search/metadata/hydration source during this phase (via the
-account's transitional trakt token until phase 3 swaps in the app client).
+pipeline is deleted; "new episodes" becomes an explicit, on-demand check in
+this phase, with automation returning as a standalone sweep script in
+[phase 3 §3](./PHASE3_TRAKT_READ_ONLY.md). Trakt remains the
+search/metadata/hydration source during this phase (via the account's
+transitional trakt token until phase 3 swaps in the app client). One
+phase-1 follow-up is carried here: the conversion gains a first-run web
+wizard (§8).
 
 **Non-goals:** removing per-user Trakt tokens (phase 3), device login
 (phase 6), vote-code work (already shipped in phase 1).
@@ -47,8 +51,10 @@ call sites are deleted.
 - `prefetchMissingPosters` batch pass — posters are fetched on add (single
   item) and on demand by `/api/img/...` routes, which already disk-cache.
 - `syncStreamingServiceIds` and `syncStaleStreamingSnapshots` (MotN snapshot
-  batch, cap 15) move into the **check-episodes sweep** so the MotN refresh
-  behavior survives without the refresh pipeline.
+  batch, cap 15) move onto `checkListEpisodes` — riding the manual
+  list-level check in this phase (§3) and phase 3's standalone sweep script
+  after that — so the MotN refresh behavior survives without the refresh
+  pipeline.
 - `GET /api/watchlist/...` and `POST /api/trakt/lists/...` routes (replaced
   above); `frontend/src/service/api.js` call sites updated.
 - `docs/BUSINESS_LOGIC.md`: rewrite the "List refresh on GET /api/watchlist"
@@ -68,12 +74,22 @@ checkWatchableEpisodes(req.tenant.models, watchable)   // one show
 checkListEpisodes(req.tenant.models, listId)           // concurrency cap 5
 ```
 
-- Open decision (default chosen): **manual only** — a per-show action in the
-  detail sheet + a list-level "Check for new episodes" replacing
-  `RefreshButton`. Lazy check-on-detail-open is deliberately deferred
-  (shared Trakt key rate budget; revisit after phase 3's cache exists).
+- **Manual in this phase, automatic in phase 3 (deliberate sequencing):**
+  a per-show action in the detail sheet + a list-level "Check for new
+  episodes" (`CheckEpisodesButton`, replacing `RefreshButton`). Badge
+  freshness is button-driven until phase 3's standalone sweep script ships
+  ([phase 3 §3](./PHASE3_TRAKT_READ_ONLY.md)) — an accepted transitional
+  cost, chosen over writing sweep code against per-user tokens that phase 3
+  deletes weeks later. `checkListEpisodes` is designed as the unit of work
+  the phase-3 sweep reuses unchanged. Lazy check-on-detail-open stays
+  deferred (superseded by the sweep).
 - Trakt call volume: N shows per invocation, capped by the sweep; phase 3's
   `TraktMetaCache` (24h TTL on seasons) makes repeat checks nearly free.
+- Bugs the extraction must fix (found in the current `refreshEpisodes`):
+  notifications are pushed into an already-started `Promise.all` array (so
+  they are never awaited), and `Math.max` runs over possibly-empty episode
+  maps. Episode inserts use `findOrCreate` (or tolerate the §5 unique-index
+  violation) so overlapping checks are harmless.
 
 ## 4. Frontend
 
@@ -85,7 +101,9 @@ checkListEpisodes(req.tenant.models, listId)           // concurrency cap 5
   transitional `preferRecommended` toggle until phase 3), but "Add" posts to
   `POST /api/lists/:id/items`.
 - `RefreshButton` → `CheckEpisodesButton` (list-level; toast summarizing any
-  notifications).
+  notifications). Once phase 3's sweep script exists this stays as the
+  no-schedule fallback — installs that never schedule the job still get
+  badges on demand.
 - `StartVotingButton` / `VoteHost`: pass `listId`.
 - `WatchableDetail`: per-show "Check for new episodes" action on shows.
 
@@ -93,6 +111,12 @@ checkListEpisodes(req.tenant.models, listId)           // concurrency cap 5
 
 - Domain: drop `RefreshStatuses`; drop `VoteSessions.trakt_list_id` +
   `trakt_list_user_slug` (`list_id` is authoritative).
+- Domain: unique index on `Episodes(watchable_id, season, episode)`
+  (`20261201010000-episodes-unique-index.js`), deduping existing rows
+  first (keep lowest id) — the old refresh paths never enforced it. This is
+  the data-level guard that makes overlapping episode checks (button vs
+  button, later button vs the phase-3 sweep script) a harmless constraint
+  rejection instead of duplicate rows corrupting auto-advance.
 - Converted installs already have `list_id` populated (phase 1 script);
   fresh installs start empty.
 
@@ -100,7 +124,9 @@ checkListEpisodes(req.tenant.models, listId)           // concurrency cap 5
 
 - `watchlist_filters.integration.test.js` repointed at `list_id`.
 - `episode_check_service` tests (mocked seasons): new season, new episodes,
-  idempotency, notification creation.
+  notification creation, and **double-run idempotency** — two consecutive
+  list checks produce one notification set (load-bearing: the phase-3
+  sweep re-runs unattended).
 - Lists CRUD route tests incl. delete-cascades and vote-session cancellation.
 - Vote-session pool tests by `list_id`.
 - Add-item hydration test (mocked `searchByTraktId`): metadata, genres→moods,
@@ -114,6 +140,42 @@ checkListEpisodes(req.tenant.models, listId)           // concurrency cap 5
   I/O.
 - "Check for new episodes" produces the same notifications the old refresh
   did; repeated checks are idempotent.
+- Badge freshness is button-driven until phase 3's sweep script ships — an
+  accepted transitional state, not a feature regression.
 - Watched/auto-advance behavior unchanged (local).
 - No code path references `maybeRefreshIfStale` or `RefreshStatuses`;
   `pnpm test` / `lint` green.
+- The web conversion wizard (§8) converts a legacy install end-to-end and
+  then self-disables.
+
+## 8. Carried from phase 1: web conversion wizard
+
+Upgrade preciousness is deliberately low: exactly one legacy install exists
+(the developer's local one), and anyone hosting this converts a
+single-user install. The conversion becomes a first-run web page instead
+of a CLI prerequisite.
+
+- Extract the script's conversion core ([phase 1 §8](./PHASE1_FOUNDATION.md))
+  into `api/migration/convert_legacy.js`, exporting
+  `convertLegacyInstall({dataDir, legacyDb, email, traktNames})` → a result
+  object (no `console.log`). `scripts/migrate-single-user.js` becomes a thin
+  CLI wrapper; its flags stay (`--force`, custom paths, prompts) for
+  headless Docker and edge cases.
+- `GET /api/auth/status` gains `legacyInstall: true` when zero accounts
+  exist **and** a legacy DB is found at the server-resolved default path
+  (`SQLITE_STORAGE` or `${DATA_DIR}/watchlist.sqlite`). The path is never
+  client-supplied.
+- `POST /api/auth/migrate {email}` — the browser entry, gated exactly like
+  `POST /api/auth/setup` (the same trust class: unauthenticated but only
+  while zero accounts exist, 403 forever after — self-disabling,
+  rate-limited via the existing limiter). Runs the conversion
+  synchronously (a single-user install is seconds of data), performs the
+  failure cleanup so it is re-runnable, then `issueLink()` — the login
+  link is emailed (console fallback locally). **No auto-login:** the link
+  click is both login and email verification, same as `/setup`.
+- `frontend/src/pages/Setup.jsx` renders its conversion variant when
+  `legacyInstall` ("Found a legacy single-user install — enter your email
+  to convert it"); the `App.jsx` first-run gate already routes there.
+- Tests: the status flag; route gating (403 once any account exists);
+  conversion-via-route with the existing fixture sqlite and a mocked
+  mailer; the conversion script's tests now run against the extracted core.

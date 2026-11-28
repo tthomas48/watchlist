@@ -1,6 +1,6 @@
 # Multi-tenant Watchlist — plan overview
 
-Status: **Planned** (nothing shipped). Written 2026-11-27.
+Status: Phase 1 **shipped**; phases 2–7 planned. Written 2026-11-27.
 
 This is the master plan for making Watchlist a service that can be **hosted
 externally for multiple users** while remaining **self-hostable locally**, with
@@ -9,9 +9,9 @@ live next to this file:
 
 | Phase | Doc | Ships |
 |-------|-----|-------|
-| 1 — Foundation | [PHASE1_FOUNDATION.md](./PHASE1_FOUNDATION.md) | Control-plane DB, per-user tenant DBs, passwordless auth (single-use email login links + API tokens), image scoping, vote-code index, conversion script |
-| 2 — Local lists | [PHASE2_LOCAL_LISTS.md](./PHASE2_LOCAL_LISTS.md) | `Lists` CRUD, add/delete/watched go local, refresh pipeline deleted, on-demand episode checks |
-| 3 — Trakt read-only | [PHASE3_TRAKT_READ_ONLY.md](./PHASE3_TRAKT_READ_ONLY.md) | App-level Trakt client, metadata cache, delete per-user Trakt entirely |
+| 1 — Foundation | [PHASE1_FOUNDATION.md](./PHASE1_FOUNDATION.md) | Control-plane DB, per-user tenant DBs, passwordless auth (single-use email login links + API tokens), image scoping, vote-code index, conversion script — **shipped** |
+| 2 — Local lists | [PHASE2_LOCAL_LISTS.md](./PHASE2_LOCAL_LISTS.md) | `Lists` CRUD, add/delete/watched go local, refresh pipeline deleted, manual episode checks + web conversion wizard |
+| 3 — Trakt read-only | [PHASE3_TRAKT_READ_ONLY.md](./PHASE3_TRAKT_READ_ONLY.md) | App-level Trakt client, metadata cache, daily episode sweep script, delete per-user Trakt entirely |
 | 4 — Hosted hardening | [PHASE4_HOSTED_HARDENING.md](./PHASE4_HOSTED_HARDENING.md) | Rate limits, security sweep, login-link hardening, export/download, admin basics |
 | 5 — Deploy & docs | [PHASE5_DEPLOY_DOCS.md](./PHASE5_DEPLOY_DOCS.md) | Hosted/local compose, SMTP setup, README split, TV app docs |
 | 6 — Device login | [PHASE6_DEVICE_LOGIN.md](./PHASE6_DEVICE_LOGIN.md) | TV/device activation: code+QR flow and email magic-link flow, account creation from device, client-agnostic protocol (Android TV / Roku / Apple TV) |
@@ -34,6 +34,7 @@ is short.
 | Passwords | **None — removed entirely.** No password column, no password routes, no reset flow. Single-use email login links are the fallback/recovery path (the same trust class a password reset has in a password system); passkeys are the daily login. |
 | Web login | **Passkeys primary** (phase 7, phishing-resistant, usernameless), **email links always-available fallback** (phase 1). TVs authenticate with device tokens (phase 6). |
 | TV / device login | **Unified device-auth protocol** (phase 6): activation code + QR, or email magic-link initiated from the device; both create accounts as needed and end with a long-lived Bearer token. Nothing platform-specific on the server; Roku and Apple TV are just the activation variant. |
+| Upgrade path | **One install, one wizard.** The only legacy install is the developer's local one: conversion is the phase-1 script's logic behind a first-run web page (phase 2 — enter your email, click the emailed link), with the CLI kept for headless/edge cases. Upgrade docs are runbooks for one operator, not compatibility matrices. |
 
 ## Target state
 
@@ -76,7 +77,7 @@ called):
 | List contents | `users/list/items` | **Gone** (rows already mirrored locally) |
 | Add/remove items | list items add/remove | **Gone** (local CRUD, phase 2) |
 | Mark watched (scrobble) | `sync/history/add` | **Gone** (state is already local) |
-| 24h list refresh | — | **Pipeline deleted** (phase 2) |
+| 24h list refresh | — | **Read-triggered pipeline deleted** (phase 2); automatic freshness returns as an externally scheduled daily sweep script (phase 3) |
 | Personalized recs | `recommendations/*` | **Gone** (meaningless with one app account; phase 3) |
 | Title search | `search/text`, `search/id` | **Kept** — app-level client |
 | Seasons/episodes | `seasons/summary` | **Kept** — app-level client |
@@ -120,7 +121,11 @@ called):
 
 - **Multi-process / horizontal scaling.** Per-user SQLite + lazy migrations
   assume a single Node process (fine well past friends-and-family scale).
-  Multi-process needs a locking story; declared out of scope.
+  Multi-process needs a locking story; declared out of scope. *Sanctioned
+  exception: the web process plus a short-lived, externally scheduled sweep
+  job (phase 3's `scripts/episode-sweep.js`) — WAL + `busy_timeout` cover
+  the overlap, and the script resolves everything through the same tenant
+  manager.*
 - **Trakt sync as an option.** Decided against; if ever wanted again it would be
   an additive "linked account" feature on top of phase 3.
 - **Password logins.** Removed by design (phase 1). If ever reintroduced, they
@@ -136,11 +141,15 @@ called):
 
 ## Open decisions (defaults chosen; veto during implementation review)
 
-1. **Episode checks** (phase 2): default is *manual* — per-show
-   "Check for new episodes" plus a list-level sweep with a concurrency cap.
-   The automatic daily check dies with the refresh pipeline. A lazy
-   check-on-detail-open was considered and deferred (rate-limit risk with a
-   shared Trakt key).
+1. **Episode checks** (phases 2–3): phase 2 is *manual* — per-show
+   "Check for new episodes" plus a list-level check with a concurrency cap;
+   list reads stay pure DB reads. The read-triggered daily refresh dies
+   with the pipeline, but automation returns in phase 3 as a **standalone,
+   externally scheduled daily sweep script** (no in-process timer), with
+   `getSeasons` deduped through the shared `TraktMetaCache` — keeping
+   "new season"/"new episodes" (and streaming) badges fresh with no user
+   action. Lazy check-on-detail-open stays deferred (superseded by the
+   sweep, and still a rate-limit risk with a shared Trakt key).
 2. **List names during conversion** (phase 1 script): default is to call
    `getLists` **one last time** with the legacy user's stored token to capture
    real names, falling back to `List {n}`. Cheap, and the token still works at

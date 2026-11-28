@@ -1,6 +1,6 @@
 # Phase 1 — Foundation: control plane, tenant DBs, passwordless auth
 
-Status: **Planned**. Depends on: nothing.
+Status: **Shipped**. Depends on: nothing.
 
 **Goal:** split the single SQLite file into a control-plane DB (`meta.sqlite`)
 plus one domain DB per account, and establish **passwordless auth**: email
@@ -28,7 +28,7 @@ ${DATA_DIR}/tenants/{accountId}/img/people/{personId}{ext}
 ```
 
 - `DATA_DIR` env (default `data/`). `SQLITE_STORAGE` is removed from runtime;
-  the conversion script (§9) reads it to locate a legacy DB.
+  the conversion script (§8) reads it to locate a legacy DB.
 - `APP_URL` env for emailed links; `OAUTH_HOST` remains as a fallback alias
   through phase 3.
 - `SMTP_HOST/PORT/USER/PASSWORD/FROM`. Optional `ADMIN_EMAIL` seeds the
@@ -242,6 +242,11 @@ Converts an existing single-file install to the new layout. Flags:
    `img/trakt/` where it is.
 8. Rename the legacy file to `watchlist.sqlite.bak` (never deleted);
    refuse to overwrite an existing tenant dir without `--force`.
+
+*Follow-up (carried into [phase 2 §8](./PHASE2_LOCAL_LISTS.md)): the
+conversion core is extracted into `api/migration/convert_legacy.js` and
+reused by a first-run web wizard; this script remains the CLI wrapper for
+headless installs and custom paths.*
 
 ## 9. Tests
 
