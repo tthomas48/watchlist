@@ -62,23 +62,30 @@ module.exports = (sequelize, DataTypes) => {
     modelName: 'Watchable',
   });
   Watchable.beforeCreate(async (user) => {
-    user.sortable_title = user.title.toLowerCase().replace(/^(the|a|an) /, '');
+    // Null-safe: legacy rows can carry NULL titles, and a crash inside the
+    // hook would fail the whole conversion.
+    user.sortable_title = String(user.title || '').toLowerCase().replace(/^(the|a|an) /, '');
     if (user.added_at == null) {
       user.added_at = new Date();
     }
   });
   Watchable.beforeUpdate(async (user) => {
-    user.sortable_title = user.title.toLowerCase().replace(/^(the|a|an) /, '');
+    user.sortable_title = String(user.title || '').toLowerCase().replace(/^(the|a|an) /, '');
   });
   Watchable.prototype.getNextUnwatchedId = async function getNextUnwatchedId() {
-    const nextUnwatched = await sequelize.query('select trakt_id from episodes where watchable_id = :id and coalesce(watched, 0) = 0 order by season, episode limit 1;', {
+    // The next unwatched episode's LOCAL id — markWatched (phase 2: purely
+    // local auto-advance) looks the row up by id. (Historically this
+    // selected trakt_id, so the local lookup never matched and the Trakt
+    // scrobble was the only effect; the scrobble is gone, so the local
+    // write has to work.)
+    const nextUnwatched = await sequelize.query('select id from episodes where watchable_id = :id and coalesce(watched, 0) = 0 order by season, episode limit 1;', {
       replacements: { id: this.id },
       type: QueryTypes.SELECT,
     });
     if (nextUnwatched.length === 0) {
       return null;
     }
-    return nextUnwatched[0].trakt_id;
+    return nextUnwatched[0].id;
   };
   return Watchable;
 };

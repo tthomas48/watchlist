@@ -21,14 +21,13 @@ function StartVotingButton({ list, player, filters }) {
 
   const createSession = useMutation({
     mutationFn: async () => {
-      if (!list?.user?.username || list?.ids?.trakt == null) {
+      if (!list || list.id == null) {
         throw new Error('Select a list first');
       }
       const useListFilters = filtersActive && onlyFiltered;
       const query = browseFiltersToQuery(filters);
       return api.createVoteSession({
-        traktListId: list.ids.trakt,
-        traktListUserSlug: list.user.username,
+        listId: list.id,
         serviceType,
         useListFilters,
         filters: {

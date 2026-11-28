@@ -15,7 +15,7 @@ import MenuIcon from '@mui/icons-material/Menu';
 import Api from './service/api';
 import ListPicker from './ListPicker';
 import PlayerPicker from './PlayerPicker';
-import RefreshButton from './RefreshButton';
+import CheckEpisodesButton from './CheckEpisodesButton';
 import { StreamingSettingsProvider, StreamingSettingsMenuItem } from './StreamingSettingsDialog';
 import ShowHiddenButton from './ShowHiddenButton';
 import ReconnectButton from './ReconnectButton';
@@ -67,8 +67,9 @@ const viewModeByListKey = 'watchlist.viewModeByList';
 const videoStoreByListKey = 'watchlist.videoStoreByList';
 
 function listIdFromList(list) {
-  if (list?.ids?.trakt == null) return null;
-  return String(list.ids.trakt);
+  // Local list rows (phase 2); the id keys per-list view preferences.
+  if (list?.id == null) return null;
+  return String(list.id);
 }
 
 /**
@@ -254,7 +255,7 @@ function App() {
                   }}
                 >
                   <MenuItem onClick={handleClose}>
-                    <RefreshButton list={list} sort={sort}></RefreshButton>
+                    <CheckEpisodesButton list={list}></CheckEpisodesButton>
                   </MenuItem>
                   <MenuItem
                     onClick={(e) => {

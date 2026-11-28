@@ -16,6 +16,7 @@ import {
 } from '@mui/material';
 import Edit from '@mui/icons-material/Edit';
 import LiveTv from '@mui/icons-material/LiveTv';
+import NotificationImportant from '@mui/icons-material/NotificationImportant';
 import Refresh from '@mui/icons-material/Refresh';
 import PlayButton from './PlayButton';
 import TrailerButton from './TrailerButton';
@@ -143,6 +144,24 @@ export function WatchableDetailContent({
     mutationFn: () => api.getWatchableRentals(item.id),
     onSuccess: (data) => {
       setRentals(Array.isArray(data?.options) ? data.options : []);
+    },
+  });
+
+  // Phase 2: explicit per-show "new episodes" check (replaces the old
+  // 24h background refresh).
+  const checkEpisodesMutation = useMutation({
+    mutationFn: () => api.checkWatchableEpisodes(item.id),
+    onSuccess: (data) => {
+      const n = data?.newNotifications ?? 0;
+      messageContext.sendMessage({
+        message: n > 0
+          ? `New episode${n === 1 ? '' : 's'} found — check your notifications`
+          : 'No new episodes',
+        severity: n > 0 ? 'success' : 'info',
+        open: true,
+      });
+      queryClient.invalidateQueries({ queryKey: ['episodes'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
 
@@ -355,6 +374,17 @@ export function WatchableDetailContent({
           trailerUrl={item.trailer_url}
           title={item.title}
         />
+        {item.media_type === 'show' && (
+          <Button
+            variant="outlined"
+            color="primary"
+            startIcon={<NotificationImportant />}
+            disabled={checkEpisodesMutation.isPending}
+            onClick={() => checkEpisodesMutation.mutate()}
+          >
+            Check for new episodes
+          </Button>
+        )}
         <Button
           variant="outlined"
           color="primary"

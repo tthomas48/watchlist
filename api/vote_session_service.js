@@ -98,9 +98,9 @@ function pickPluralityWinner(casts, finalistIds) {
   return pickRandomId(tied);
 }
 
-function visibleWatchablesWhere(traktListId, filters = {}) {
+function visibleWatchablesWhere(listId, filters = {}) {
   return buildWatchlistWhere({
-    traktListId,
+    listId,
     showHidden: false,
     genre: filters.genre ?? null,
     mood: filters.mood ?? null,
@@ -176,7 +176,7 @@ class VoteSessionService {
   }
 
   async createSession({
-    traktListId, traktListUserSlug, serviceType = 'adb-googletv',
+    listId, serviceType = 'adb-googletv',
     genre = null, mood = null, decade = null, media_type: mediaType = null, q = null,
     personId = null,
     video_store: videoStore = false,
@@ -189,7 +189,7 @@ class VoteSessionService {
       }
       : { video_store: videoStore };
     const watchables = await this.models.Watchable.findAll({
-      where: visibleWatchablesWhere(traktListId, filters),
+      where: visibleWatchablesWhere(listId, filters),
     });
     const poolIds = watchables.map((w) => w.id);
     if (!poolIds.length) {
@@ -215,8 +215,7 @@ class VoteSessionService {
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
     const session = await this.models.VoteSession.create({
       code,
-      trakt_list_id: traktListId,
-      trakt_list_user_slug: traktListUserSlug,
+      list_id: Number(listId),
       status: STATUS.LOBBY,
       phase: null,
       service_type: serviceType,

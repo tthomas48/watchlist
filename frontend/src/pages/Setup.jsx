@@ -18,6 +18,8 @@ function Setup() {
   const [sentTo, setSentTo] = useState(null);
   const [submitError, setSubmitError] = useState('');
 
+  const legacyInstall = Boolean(statusQuery.data?.legacyInstall);
+
   const {
     register, handleSubmit,
     formState: { isSubmitting, errors },
@@ -34,10 +36,15 @@ function Setup() {
   const submitSetup = async ({ email, displayName }) => {
     setSubmitError('');
     try {
-      await Api.setupAccount({
-        email,
-        displayName: displayName?.trim() ? displayName.trim() : undefined,
-      });
+      if (legacyInstall) {
+        // First-run conversion of a legacy single-user install (phase 2 §8).
+        await Api.migrateLegacyInstall({ email });
+      } else {
+        await Api.setupAccount({
+          email,
+          displayName: displayName?.trim() ? displayName.trim() : undefined,
+        });
+      }
       setSentTo(email);
     } catch (e) {
       setSubmitError(e.message);
@@ -60,7 +67,10 @@ function Setup() {
                 We sent a sign-in link to
                 {' '}
                 <strong>{sentTo}</strong>
-                . Opening it creates your admin account and signs you in.
+                .
+                {legacyInstall
+                  ? ' Opening it signs you in to your converted account.'
+                  : ' Opening it creates your admin account and signs you in.'}
               </Typography>
               <Link component={RouterLink} to="/login" variant="body2">
                 Continue to sign in
@@ -68,11 +78,20 @@ function Setup() {
             </>
           ) : (
             <>
-              <Typography variant="body2" color="text.secondary" align="center">
-                This first account becomes the admin of your Watchlist.
-                You will sign in with a link emailed to you — there are no
-                passwords.
-              </Typography>
+              {legacyInstall ? (
+                <Typography variant="body2" color="text.secondary" align="center">
+                  Found a legacy single-user install — enter your email to
+                  convert it. Your lists, titles, episodes and posters are
+                  copied to the new account; the old database is kept as a
+                  backup.
+                </Typography>
+              ) : (
+                <Typography variant="body2" color="text.secondary" align="center">
+                  This first account becomes the admin of your Watchlist.
+                  You will sign in with a link emailed to you — there are no
+                  passwords.
+                </Typography>
+              )}
               {submitError && (
                 <Alert severity="error" sx={{ width: '100%' }}>{submitError}</Alert>
               )}
@@ -98,20 +117,24 @@ function Setup() {
                     variant="outlined"
                     fullWidth
                   />
-                  <TextField
-                    {...register('displayName')}
-                    label="Display name (optional)"
-                    name="displayName"
-                    variant="outlined"
-                    fullWidth
-                  />
+                  {!legacyInstall && (
+                    <TextField
+                      {...register('displayName')}
+                      label="Display name (optional)"
+                      name="displayName"
+                      variant="outlined"
+                      fullWidth
+                    />
+                  )}
                   <Button
                     variant="contained"
                     type="submit"
                     disabled={isSubmitting}
                     fullWidth
                   >
-                    {isSubmitting ? 'Sending…' : 'Create admin account'}
+                    {isSubmitting
+                      ? (legacyInstall ? 'Converting…' : 'Sending…')
+                      : (legacyInstall ? 'Convert my install' : 'Create admin account')}
                   </Button>
                 </Stack>
               </form>

@@ -49,7 +49,7 @@ class Api {
   }
 
   async getWatchlist(list, sort, showHidden, filters = {}) {
-    if (!list) {
+    if (!list || list.id == null) {
       return [];
     }
     const params = new URLSearchParams();
@@ -65,7 +65,7 @@ class Api {
       }
     });
     const qs = params.toString();
-    const res = await fetch(`/api/watchlist/${list.user.username}/${list.ids.trakt}/?${qs}`, {
+    const res = await fetch(`/api/lists/${list.id}/items?${qs}`, {
       withCredentials: true,
     });
     return this.handleResponse(res);
@@ -73,6 +73,34 @@ class Api {
 
   async getLists() {
     const res = await fetch('/api/lists', {
+      withCredentials: true,
+    });
+    return this.handleResponse(res);
+  }
+
+  async createList({ name, description }) {
+    const res = await fetch('/api/lists', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, description }),
+    });
+    return this.handleResponse(res);
+  }
+
+  async updateList(id, body) {
+    const res = await fetch(`/api/lists/${id}`, {
+      method: 'PATCH',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return this.handleResponse(res);
+  }
+
+  async deleteList(id) {
+    const res = await fetch(`/api/lists/${id}?confirm=true`, {
+      method: 'DELETE',
       withCredentials: true,
     });
     return this.handleResponse(res);
@@ -136,45 +164,49 @@ class Api {
     return this.handleResponse(res);
   }
 
-  async traktAddToList(list, mediaType, traktId) {
-    if (!list?.user?.username || list?.ids?.trakt == null) {
-      throw new Error('No list selected');
+  async addItemToList(listId, { type, traktId, personIds }) {
+    const body = { type, traktId: Number(traktId) };
+    if (personIds !== undefined) {
+      body.personIds = personIds;
     }
-    const res = await fetch(
-      `/api/trakt/lists/${encodeURIComponent(list.user.username)}/${encodeURIComponent(list.ids.trakt)}/items`,
-      {
-        method: 'POST',
-        withCredentials: true,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: mediaType, traktId }),
-      },
-    );
+    const res = await fetch(`/api/lists/${listId}/items`, {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
     return this.handleResponse(res);
   }
 
   async getNotifications(list) {
-    if (!list) {
+    if (!list || list.id == null) {
       return [];
     }
-    const res = await fetch(`/api/notifications/${list.ids.trakt}/`, {
+    const res = await fetch(`/api/notifications/${list.id}/`, {
       withCredentials: true,
     });
     return this.handleResponse(res);
   }
 
   async deleteNotification(list, id) {
-    const res = await fetch(`/api/notifications/${list.ids.trakt}/${id}/`, {
+    const res = await fetch(`/api/notifications/${list.id}/${id}/`, {
       method: 'DELETE',
       withCredentials: true,
     });
     return this.handleResponse(res);
   }
 
-  async refresh(list) {
-    if (!list) {
-      return [];
-    }
-    const res = await fetch(`/api/refresh/${list.user.username}/${list.ids.trakt}/`, {
+  async checkListEpisodes(listId) {
+    const res = await fetch(`/api/lists/${listId}/check-episodes`, {
+      method: 'POST',
+      withCredentials: true,
+    });
+    return this.handleResponse(res);
+  }
+
+  async checkWatchableEpisodes(watchableId) {
+    const res = await fetch(`/api/watchables/${watchableId}/check-episodes`, {
+      method: 'POST',
       withCredentials: true,
     });
     return this.handleResponse(res);
@@ -423,11 +455,10 @@ class Api {
   }
 
   async createVoteSession({
-    traktListId, traktListUserSlug, serviceType, useListFilters = false, filters = {},
+    listId, serviceType, useListFilters = false, filters = {},
   }) {
     const body = {
-      trakt_list_id: traktListId,
-      trakt_list_user_slug: traktListUserSlug,
+      list_id: listId,
       service_type: serviceType,
     };
     if (useListFilters) {
@@ -493,6 +524,21 @@ class Api {
     const json = await Api.parseJson(res);
     if (!res.ok) {
       throw new Error(json?.message || 'setup failed');
+    }
+    return json;
+  }
+
+  // First-run web conversion of a legacy single-user install (phase 2 §8).
+  static async migrateLegacyInstall({ email }) {
+    const res = await fetch('/api/auth/migrate', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'conversion failed');
     }
     return json;
   }

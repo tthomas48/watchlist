@@ -1,4 +1,5 @@
 const debug = require('debug')('watchlist:auth');
+const fs = require('fs');
 const { asyncHandler } = require('../route_helpers');
 const { isSafeReturnTo } = require('./return_to');
 const {
@@ -12,6 +13,11 @@ const mailer = require('./mailer');
 const { createRateLimiter } = require('../rate_limit');
 const { metaDb } = require('../meta_db');
 const { tenantManager } = require('../tenants/manager');
+const paths = require('../paths');
+const {
+  convertLegacyInstall,
+  defaultLegacyDbPath,
+} = require('../migration/convert_legacy');
 
 const LOGIN_LINK_TTL_MS = 15 * 60 * 1000;
 const EMAIL_CHANGE_TTL_MS = 60 * 60 * 1000;
@@ -181,9 +187,78 @@ class AuthProvider {
 
     apiRouter.get('/auth/status', (req, res) => {
       models.Account.count().then((count) => {
-        res.json({ setupRequired: count === 0 });
+        const setupRequired = count === 0;
+        // First-run wizard conversion variant: a legacy single-user DB at
+        // the server-resolved default path (never client-supplied).
+        const legacyInstall = setupRequired && fs.existsSync(defaultLegacyDbPath());
+        res.json({ setupRequired, legacyInstall });
       }).catch(() => res.status(500).json({ message: 'status unavailable' }));
     });
+
+    // Shared first-run gate: while a conversion (or a setup) is in flight,
+    // the sibling route must not race the zero-account check and create a
+    // second first account.
+    let firstRunInFlight = false;
+
+    // First-run web conversion of a legacy single-user install. Same trust
+    // class as /auth/setup: unauthenticated but only while zero accounts
+    // exist, 403 forever after (self-disabling). Runs the conversion
+    // synchronously (a single-user install is seconds of data); failures
+    // clean up after themselves so it is re-runnable. Then issueLink()
+    // emails the first login link — no auto-login: the click is both
+    // login and email verification, same as /setup.
+    apiRouter.post('/auth/migrate', ipLimiter, asyncHandler(async (req, res) => {
+      const count = await models.Account.count();
+      if (count > 0) {
+        res.status(403).json({ message: 'setup already completed' });
+        return;
+      }
+      if (firstRunInFlight) {
+        res.status(503).json({ message: 'first-run setup is already in progress' });
+        return;
+      }
+      const email = normalizeEmail(req.body?.email);
+      if (!email) {
+        res.status(400).json({ message: 'a valid email is required' });
+        return;
+      }
+      const legacyDb = defaultLegacyDbPath();
+      if (!fs.existsSync(legacyDb)) {
+        res.status(400).json({ message: 'no legacy install found' });
+        return;
+      }
+      firstRunInFlight = true;
+      try {
+        const result = await convertLegacyInstall({
+          dataDir: paths.dataDir(),
+          legacyDb,
+          email,
+          traktNames: true,
+          // The server already created meta.sqlite (with zero accounts);
+          // force allows the conversion to add this first account to it.
+          force: true,
+          meta: metaDb(),
+        });
+        if (result.automationToken) {
+          // The minted automation token is a credential — it never goes
+          // into an HTTP response. Console only, mirroring the mailer's
+          // local fallback for transitional secrets.
+          // eslint-disable-next-line no-console
+          console.log('[migration] Automation API token minted (replaces AUTOMATION_API_KEY), shown only once:');
+          // eslint-disable-next-line no-console
+          console.log(`[migration]   ${result.automationToken}`);
+        }
+      } catch (e) {
+        debug(`legacy conversion failed: ${e.message}`);
+        // The conversion cleaned up after itself; the owner can re-run.
+        // Generic response: the raw error may name server paths.
+        res.status(500).json({ message: 'conversion failed — see the server log; you can retry' });
+        return;
+      } finally {
+        firstRunInFlight = false;
+      }
+      res.status(201).json({ email });
+    }));
 
     // First-run: only valid while no account exists. Creates the admin
     // account and emails its first login link.
@@ -193,12 +268,17 @@ class AuthProvider {
         res.status(403).json({ message: 'setup already completed' });
         return;
       }
+      if (firstRunInFlight) {
+        res.status(503).json({ message: 'first-run setup is already in progress' });
+        return;
+      }
       const email = normalizeEmail(req.body?.email);
       if (!email) {
         res.status(400).json({ message: 'a valid email is required' });
         return;
       }
       let account;
+      firstRunInFlight = true;
       try {
         account = await models.Account.create({
           email,
@@ -212,6 +292,8 @@ class AuthProvider {
           return;
         }
         throw e;
+      } finally {
+        firstRunInFlight = false;
       }
       await issueLink(account, 'login');
       res.status(201).json({ email });

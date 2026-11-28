@@ -21,7 +21,7 @@ describe('watchlist_filters SQLite integration', () => {
     await Watchable.bulkCreate([
       {
         title: 'Blade Runner',
-        trakt_list_id: 'list-1',
+        list_id: 1,
         media_type: 'movie',
         year: 1982,
         genres: ['science-fiction', 'thriller'],
@@ -31,7 +31,7 @@ describe('watchlist_filters SQLite integration', () => {
       },
       {
         title: 'The Hangover',
-        trakt_list_id: 'list-1',
+        list_id: 1,
         media_type: 'movie',
         year: 2009,
         genres: ['comedy'],
@@ -41,7 +41,7 @@ describe('watchlist_filters SQLite integration', () => {
       },
       {
         title: 'Hidden Gem',
-        trakt_list_id: 'list-1',
+        list_id: 1,
         media_type: 'show',
         year: 1985,
         genres: ['comedy'],
@@ -52,7 +52,7 @@ describe('watchlist_filters SQLite integration', () => {
       {
         // No web_url: only visible in Video Store Mode.
         title: 'Rental Only',
-        trakt_list_id: 'list-1',
+        list_id: 1,
         media_type: 'movie',
         year: 2001,
         genres: ['drama'],
@@ -65,7 +65,7 @@ describe('watchlist_filters SQLite integration', () => {
   it('filters by mood and decade AND', async () => {
     const rows = await Watchable.findAll({
       where: buildWatchlistWhere({
-        traktListId: 'list-1',
+        listId: 1,
         mood: 'tense',
         decade: 1980,
       }),
@@ -76,7 +76,7 @@ describe('watchlist_filters SQLite integration', () => {
   it('filters by genre and q', async () => {
     const rows = await Watchable.findAll({
       where: buildWatchlistWhere({
-        traktListId: 'list-1',
+        listId: 1,
         genre: 'comedy',
         q: 'Hang',
       }),
@@ -86,13 +86,13 @@ describe('watchlist_filters SQLite integration', () => {
 
   it('excludes hidden unless showHidden', async () => {
     const visible = await Watchable.findAll({
-      where: buildWatchlistWhere({ traktListId: 'list-1', genre: 'comedy' }),
+      where: buildWatchlistWhere({ listId: 1, genre: 'comedy' }),
     });
     expect(visible.map((r) => r.title)).toEqual(['The Hangover']);
 
     const all = await Watchable.findAll({
       where: buildWatchlistWhere({
-        traktListId: 'list-1',
+        listId: 1,
         genre: 'comedy',
         showHidden: true,
       }),
@@ -103,7 +103,7 @@ describe('watchlist_filters SQLite integration', () => {
   it('filters by media_type', async () => {
     const rows = await Watchable.findAll({
       where: buildWatchlistWhere({
-        traktListId: 'list-1',
+        listId: 1,
         media_type: 'show',
         showHidden: true,
       }),
@@ -113,13 +113,13 @@ describe('watchlist_filters SQLite integration', () => {
 
   it('excludes titles without web_url unless video_store', async () => {
     const playable = await Watchable.findAll({
-      where: buildWatchlistWhere({ traktListId: 'list-1' }),
+      where: buildWatchlistWhere({ listId: 1 }),
     });
     expect(playable.map((r) => r.title).sort()).toEqual(['Blade Runner', 'The Hangover']);
 
     const shelf = await Watchable.findAll({
       where: buildWatchlistWhere({
-        traktListId: 'list-1',
+        listId: 1,
         video_store: true,
         showHidden: true,
       }),

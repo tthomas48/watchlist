@@ -4,7 +4,6 @@ const path = require('path');
 const { PassThrough } = require('stream');
 const { pipeline } = require('stream/promises');
 const axios = require('axios');
-const singleflight = require('node-singleflight');
 const Sentry = require('@sentry/node');
 const TraktClient = require('./traktclient');
 const {
@@ -28,8 +27,6 @@ const {
   refreshWatchableStreamingSnapshot,
   isStreamingSnapshotStale,
   streamingSummaryFromWatchable,
-  needsMotNStreamingRefresh,
-  applyPlayUrlFromStoredSnapshot,
 } = require('./streaming_snapshot');
 const { loadStreamingManifest } = require('./streaming_manifest');
 const {
@@ -45,6 +42,7 @@ const {
   parseTraktIdParam,
 } = require('./poster_trakt_cache');
 const mountVoteSessionRoutes = require('./routes/vote_sessions');
+const mountListRoutes = require('./routes/lists');
 const mountRogerEbertRoutes = require('./routes/rogerebert');
 const mountTrailerRoutes = require('./routes/trailer');
 const mountPeopleRoutes = require('./routes/people');
@@ -54,13 +52,11 @@ const posterServe = require('./poster_serve');
 const {
   serveWatchablePoster,
   localPosterIsDefaultPlaceholder,
-  localPosterPath,
   defaultPosterImagePath,
 } = posterServe;
 const {
   normalizeGenres,
   moodsFromGenres,
-  loadGenreMoodMap,
 } = require('./mood_map');
 const {
   getMoodsPayload,
@@ -69,13 +65,12 @@ const {
   replaceMoodsAndMappings,
   applyWatchableGenres,
 } = require('./moods_service');
-const { buildWatchlistWhere, parseListFilters } = require('./watchlist_filters');
-const { watchlistSortOrder } = require('./watchlist_sort');
 const {
   setWatchablePeople,
   recommendersInclude,
   watchableToBrowseJson,
 } = require('./people_service');
+const { checkWatchableEpisodes } = require('./episode_check_service');
 
 function parseBoolQuery(value, fallback = false) {
   if (value === undefined || value === null || value === '') {
@@ -122,6 +117,11 @@ class Api {
     res.status(status).send(msg);
   }
 
+  /**
+   * Purely local auto-advance (phase 2 deletes the Trakt scrobbles): mark
+   * the show's next unwatched episode watched. Movies have no local
+   * watched concept, so they are a no-op.
+   */
   async markWatched(req, watchable) {
     try {
       if (watchable.media_type === 'show') {
@@ -135,15 +135,7 @@ class Api {
             episode.watched = true;
             await episode.save();
           }
-          await this.traktClient.setWatched(req.account.trakt_id, 'episode', nextUnwatchedId);
         }
-      } else if (!watchable.local) {
-        debug(`Auto-advancing ${watchable.title}`);
-        await this.traktClient.setWatched(
-          req.account.trakt_id,
-          watchable.media_type,
-          watchable.trakt_id,
-        );
       }
     } catch (err) {
       Sentry.captureException(err);
@@ -184,15 +176,20 @@ class Api {
     throw new Error('unable to play');
   }
 
-  async createWatchable(models, traktListId, traktItem, traktListUserSlug, genreToMoodsMap) {
+  /**
+   * Create a local Watchable from a full Trakt item, keyed by the local
+   * list (phase 2: the add-item route's hydration step — Trakt is the
+   * search/metadata source, never a write target).
+   */
+  async createWatchable(models, listId, traktItem, genreToMoodsMap) {
     const ids = getTraktIds(traktItem);
     const media = traktItem[traktItem.type] || {};
     const genres = normalizeGenres(media.genres);
     const moods = moodsFromGenres(genres, genreToMoodsMap);
     const props = {
       title: getTitle(traktItem),
+      list_id: listId,
       trakt_id: getTraktId(traktItem),
-      trakt_list_id: traktListId,
       media_type: traktItem.type,
       imdb_id: ids?.imdb,
       tmdb_id: ids?.tmdb,
@@ -207,393 +204,11 @@ class Api {
       streaming_service_id: null,
       streaming_addon_id: null,
     };
-    if (traktListUserSlug != null && String(traktListUserSlug).trim() !== '') {
-      props.trakt_list_user_slug = traktListUserSlug;
-    }
     const addedAt = listedAtFromTraktItem(traktItem);
     if (addedAt) {
       props.added_at = addedAt;
     }
     return models.Watchable.create(props);
-  }
-
-  async updateWatchable(traktItem, watchable, traktListUserSlug, genreToMoodsMap) {
-    const media = traktItem[traktItem.type] || {};
-    watchable.media_type = traktItem.type;
-    watchable.homepage = media.homepage;
-    watchable.overview = media.overview || null;
-    watchable.year = media.year || null;
-    watchable.trailer_url = normalizeTrailerField(media.trailer);
-    watchable.imdb_id = media.ids?.imdb;
-    watchable.tmdb_id = media.ids?.tmdb;
-    if (watchable.genres_locked) {
-      const lockedGenres = normalizeGenres(watchable.genres);
-      const moods = moodsFromGenres(lockedGenres, genreToMoodsMap);
-      watchable.moods = moods.length ? moods : null;
-    } else {
-      const genres = normalizeGenres(media.genres);
-      const moods = moodsFromGenres(genres, genreToMoodsMap);
-      watchable.genres = genres.length ? genres : null;
-      watchable.moods = moods.length ? moods : null;
-    }
-    if (traktListUserSlug != null && String(traktListUserSlug).trim() !== '') {
-      watchable.trakt_list_user_slug = traktListUserSlug;
-    }
-    const addedAt = listedAtFromTraktItem(traktItem);
-    if (addedAt) {
-      watchable.added_at = addedAt;
-    }
-    return watchable.save();
-  }
-
-  async getLastRefresh(models, traktListId) {
-    let refreshStatusModel = await models.RefreshStatus.findOne({
-      where: {
-        trakt_list_id: traktListId,
-      },
-    });
-    if (!refreshStatusModel) {
-      refreshStatusModel = models.RefreshStatus.build({
-        lastRefresh: new Date(1970, 1, 1),
-        trakt_list_id: traktListId,
-      });
-    }
-    return refreshStatusModel;
-  }
-
-  async lastRefresh(models, traktListId) {
-    const refreshStatusModel = await this.getLastRefresh(models, traktListId);
-    return refreshStatusModel.lastRefresh;
-  }
-
-  async touchRefresh(models, traktListId) {
-    const refreshStatusModel = await this.getLastRefresh(models, traktListId);
-    refreshStatusModel.lastRefresh = new Date();
-    return refreshStatusModel.save();
-  }
-
-  /** Rolling window after which GET /watchlist may sync from Trakt again. */
-  static get STALE_REFRESH_MS() {
-    return 1000 * 60 * 60 * 24;
-  }
-
-  /**
-   * Start a Trakt list refresh without awaiting; log and report failures so the
-   * floating promise does not become an unhandled rejection.
-   */
-  refreshInBackground(req, traktListUserId, traktListId, existingWatchables) {
-    this.refresh(req, traktListUserId, traktListId, existingWatchables).catch((e) => {
-      debug('background refresh failed', e);
-      Sentry.captureException(e);
-    });
-  }
-
-  /**
-   * If lastRefresh is older than 24h, kick off a Trakt list refresh.
-   * When awaitIfEmpty is true and the list has no DB rows, awaits the refresh so a
-   * never-synced list is not returned as []. Otherwise starts refresh in the background.
-   * @returns {{ awaited: boolean }} true when refresh was awaited (caller should re-query)
-   */
-  async maybeRefreshIfStale(req, traktListUserId, traktListId, { awaitIfEmpty = true } = {}) {
-    const mostRecentUpdate = await this.lastRefresh(req.models, traktListId);
-    debug(`Most recent update ${mostRecentUpdate}`);
-    const staleCutoff = new Date(Date.now() - Api.STALE_REFRESH_MS);
-    if (mostRecentUpdate >= staleCutoff) {
-      return { awaited: false };
-    }
-    debug(`Refreshing because ${mostRecentUpdate} is more than a day ago`);
-    const allWatchables = await req.models.Watchable.findAll({
-      where: { trakt_list_id: traktListId },
-    });
-    const shouldAwait = awaitIfEmpty && allWatchables.length === 0;
-    if (shouldAwait) {
-      await this.refresh(req, traktListUserId, traktListId, allWatchables);
-      return { awaited: true };
-    }
-    this.refreshInBackground(req, traktListUserId, traktListId, allWatchables);
-    return { awaited: false };
-  }
-
-  /**
-   * Writes poster JPEGs after list refresh: skips watchables that already have a non-placeholder
-   * file; if the file is byte-identical to images/movie.jpg, tries again to fetch a real poster.
-   * When traktItems from getListItems is provided, prefer embedded images.poster on those rows.
-   */
-  async prefetchMissingPosters(req, traktListId, traktItems = null) {
-    const token = req.account?.trakt_access_token;
-    const accountId = req.account?.id;
-    if (!token || accountId == null) {
-      return;
-    }
-    let watchables;
-    try {
-      watchables = await req.models.Watchable.findAll({ where: { trakt_list_id: traktListId } });
-    } catch (e) {
-      debug('prefetchMissingPosters findAll failed', e);
-      return;
-    }
-    await this.traktClient.importToken(token);
-
-    const listByTraktId = new Map();
-    if (Array.isArray(traktItems)) {
-      for (let i = 0; i < traktItems.length; i += 1) {
-        const item = traktItems[i];
-        const tid = getTraktId(item);
-        if (tid != null && tid !== '') {
-          listByTraktId.set(String(tid), item);
-        }
-      }
-    }
-
-    for (let i = 0; i < watchables.length; i += 1) {
-      const w = watchables[i];
-      if (!w.trakt_id || !w.media_type) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      const fullPath = localPosterPath(w.id, accountId);
-      const haveRealPoster = fs.existsSync(fullPath) && !localPosterIsDefaultPlaceholder(fullPath);
-      if (haveRealPoster) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      try {
-        const fromList = listByTraktId.get(String(w.trakt_id));
-        const candidate = fromList || {
-          type: w.media_type,
-          [w.media_type]: { ids: { trakt: Number(w.trakt_id) } },
-        };
-        // eslint-disable-next-line no-await-in-loop
-        const url = await posterHelper.posterUrlForCandidate(this.traktClient, candidate);
-        if (!url) {
-          // eslint-disable-next-line no-continue
-          continue;
-        }
-        // eslint-disable-next-line no-await-in-loop
-        await posterServe.downloadPosterToLocal(w, url, accountId);
-      } catch (e) {
-        debug(`prefetch poster failed watchable ${w.id}: ${e.message}`);
-      }
-    }
-  }
-
-  async addNotification(models, traktListId, watchable, message) {
-    debug(watchable);
-    await models.Notification.create({
-      trakt_list_id: traktListId,
-      watchable_id: watchable.id,
-      message,
-    });
-  }
-
-  async refreshEpisodes(models, traktListId) {
-    const tasks = [];
-
-    const existingWatchables = await models.Watchable.findAll(
-      { where: { trakt_list_id: traktListId } },
-    );
-
-    for (let i = 0; i < existingWatchables.length; i += 1) {
-      if (existingWatchables[i].media_type === 'show') {
-        tasks.push((async () => {
-          const watchable = existingWatchables[i];
-
-          const existingEpisodes = await watchable.getEpisodes();
-          // get all of our existing episode and season counts
-          const existingEpisodeMap = {};
-          existingEpisodes.forEach((e) => {
-            existingEpisodeMap[e.season] = existingEpisodeMap[e.season] || 0;
-            if (e.episode > existingEpisodeMap[e.season]) {
-              existingEpisodeMap[e.season] = e.episode;
-            }
-          });
-
-          const remoteEpisodeMap = {};
-          const seasons = await this.traktClient.getSeasons(watchable.trakt_id);
-          for (let j = 0; j < seasons.length; j += 1) {
-            const season = seasons[j];
-            const { episodes } = season;
-            // if seasons.length > existingEpisodes.seasons.length then we need to notify new season
-            // if episodes.length > existingEpisodes.length then we need to notify new episodes
-            for (let k = 0; k < episodes.length; k += 1) {
-              const episode = episodes[k];
-              const seasonId = episode.season;
-              const episodeId = episode.number;
-              // collect all remote episode and seasone counts
-              remoteEpisodeMap[seasonId] = remoteEpisodeMap[seasonId] || 0;
-              if (episodeId > remoteEpisodeMap[seasonId]) {
-                remoteEpisodeMap[seasonId] = episodeId;
-              }
-              const episodeModel = existingEpisodes.find(
-                (e) => e.season === seasonId && e.episode === episodeId,
-              );
-              if (!episodeModel) {
-                // eslint-disable-next-line no-await-in-loop
-                await models.Episode.create({
-                  watchable_id: watchable.id,
-                  trakt_id: episode.ids.trakt,
-                  season: seasonId,
-                  episode: episodeId,
-                  title: episode.title,
-                });
-              }
-            }
-          }
-          // find maximum key in remoteEpisodeMap and existingEpisodeMap
-          const maxRemoteSeason = Math.max(...Object.keys(remoteEpisodeMap));
-          const maxExistingSeason = Math.max(...Object.keys(existingEpisodeMap));
-          if (maxExistingSeason > 0 && maxRemoteSeason > maxExistingSeason) {
-            debug(`New season for ${watchable.title}`);
-            tasks.push(this.addNotification(models, traktListId, watchable, 'New season.'));
-          } else if (maxRemoteSeason === maxExistingSeason) {
-            if (remoteEpisodeMap[maxRemoteSeason] > existingEpisodeMap[maxExistingSeason]) {
-              debug(`New episodes for ${watchable.title}`);
-              tasks.push(this.addNotification(models, traktListId, watchable, 'New episodes.'));
-            }
-          }
-        })());
-      }
-    }
-    return Promise.all(tasks);
-  }
-
-  async syncStreamingServiceIds(models, traktListId) {
-    const watchables = await models.Watchable.findAll({ where: { trakt_list_id: traktListId } });
-    const saves = [];
-    for (let i = 0; i < watchables.length; i += 1) {
-      const w = watchables[i];
-      const resolved = ProviderFactory.resolveStreamingServiceIdFromUrl(w.web_url);
-      if (resolved !== w.streaming_service_id) {
-        w.streaming_service_id = resolved;
-        saves.push(w.save());
-      }
-    }
-    if (saves.length > 0) {
-      await Promise.all(saves);
-    }
-  }
-
-  /**
-   * Best-effort MotN subscription snapshots + play-URL backfill (cap MotN per refresh).
-   */
-  async syncStaleStreamingSnapshots(req, traktListId, { maxItems = 15 } = {}) {
-    let watchables;
-    try {
-      watchables = await req.models.Watchable.findAll({ where: { trakt_list_id: traktListId } });
-    } catch (e) {
-      debug('syncStaleStreamingSnapshots findAll failed', e);
-      return;
-    }
-
-    // Cheap pass: fill missing play URLs from stored profile subscription links.
-    for (let i = 0; i < watchables.length; i += 1) {
-      const w = watchables[i];
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        await applyPlayUrlFromStoredSnapshot(w);
-      } catch (e) {
-        debug(`play url backfill failed watchable ${w.id}: ${e.message}`);
-      }
-    }
-
-    let refreshed = 0;
-    for (let i = 0; i < watchables.length && refreshed < maxItems; i += 1) {
-      const w = watchables[i];
-      if (!needsMotNStreamingRefresh(w)) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        const out = await refreshWatchableStreamingSnapshot(req.models, w);
-        if (out?.ok) {
-          refreshed += 1;
-        }
-      } catch (e) {
-        debug(`syncStaleStreamingSnapshots failed watchable ${w.id}: ${e.message}`);
-      }
-    }
-
-    // Second backfill for rows MotN just wrote (or still missing after first pass).
-    for (let i = 0; i < watchables.length; i += 1) {
-      const w = watchables[i];
-      try {
-        // eslint-disable-next-line no-await-in-loop
-        await applyPlayUrlFromStoredSnapshot(w);
-      } catch (e) {
-        debug(`play url backfill (post-MotN) failed watchable ${w.id}: ${e.message}`);
-      }
-    }
-  }
-
-  async refresh(req, traktListUserId, traktListId, existingWatchables) {
-    let error = null;
-    // Keyed per account: two tenants following the same public Trakt list
-    // must not coalesce into one execution.
-    const flightKey = `${req.account?.id ?? 'none'}:${traktListId}`;
-    await singleflight.Do(flightKey, async () => {
-      try {
-        debug('performing refresh');
-        // do this first so we don't keep refreshing if there's an error
-        await this.touchRefresh(req.models, traktListId);
-        const tasks = [];
-        await this.traktClient.importToken(req.account.trakt_access_token);
-        const traktItems = await this.traktClient.getListItems(traktListId, traktListUserId);
-
-        // 2. find all that no longer exist in watchables
-        const existingTraktIds = traktItems.map((traktItem) => getTraktId(traktItem));
-        const existingWatchableTraktIds = existingWatchables.map((watchable) => watchable.trakt_id);
-        const deletedItems = existingWatchables.filter(
-          (watchable) => !existingTraktIds.includes(watchable.trakt_id) && !watchable.local,
-        );
-        const updateItems = traktItems.filter(
-          (traktItem) => existingWatchableTraktIds.includes(getTraktId(traktItem)),
-        );
-        const newItems = traktItems.filter(
-          (traktItem) => !existingWatchableTraktIds.includes(getTraktId(traktItem)),
-        );
-
-        // 3. delete them
-        deletedItems.forEach((deletedItem) => {
-          tasks.push(deletedItem.destroy());
-        });
-
-        const genreToMoodsMap = await loadGenreMoodMap(req.models);
-
-        updateItems.forEach((traktItem) => {
-          const existingWatchable = existingWatchables.find(
-            (ew) => getTraktId(traktItem) === ew.trakt_id,
-          );
-          tasks.push(this.updateWatchable(
-            traktItem,
-            existingWatchable,
-            traktListUserId,
-            genreToMoodsMap,
-          ));
-        });
-
-        newItems.forEach((traktItem) => {
-          tasks.push(this.createWatchable(
-            req.models,
-            traktListId,
-            traktItem,
-            traktListUserId,
-            genreToMoodsMap,
-          ));
-        });
-        await Promise.all(tasks);
-        await this.refreshEpisodes(req.models, traktListId);
-        await this.prefetchMissingPosters(req, traktListId, traktItems);
-        await this.syncStreamingServiceIds(req.models, traktListId);
-        await this.syncStaleStreamingSnapshots(req, traktListId);
-      } catch (e) {
-        Sentry.captureException(e);
-        error = e;
-      }
-    });
-    if (error) {
-      throw error;
-    }
   }
 
   addRoutes(apiRouter) {
@@ -606,66 +221,27 @@ class Api {
       });
     });
 
-    apiRouter.get('/notifications/:trakt_list_id/', this.authProvider.requireLogin, async (req, res) => {
-      const traktListId = req.params.trakt_list_id;
+    apiRouter.get('/notifications/:list_id/', this.authProvider.requireLogin, async (req, res) => {
+      const listId = Number(req.params.list_id);
       const notifications = await req.models.Notification.findAll({
-        where: { trakt_list_id: traktListId },
+        where: { list_id: listId },
       });
       res.json(notifications);
     });
 
-    apiRouter.delete('/notifications/:trakt_list_id/:notification_id/', this.authProvider.requireLogin, async (req, res) => {
-      const traktListId = req.params.trakt_list_id;
+    apiRouter.delete('/notifications/:list_id/:notification_id/', this.authProvider.requireLogin, async (req, res) => {
+      const listId = Number(req.params.list_id);
       const notificationId = req.params.notification_id;
-      debug('Deleting notification', traktListId, notificationId);
+      debug('Deleting notification', listId, notificationId);
       const notifications = await req.models.Notification.findAll({
-        where: { trakt_list_id: traktListId, id: notificationId },
+        where: { list_id: listId, id: notificationId },
       });
       const tasks = [];
-      debug(notifications.length);
       for (let i = 0; i < notifications.length; i += 1) {
         tasks.push(notifications[i].destroy());
       }
       await Promise.all(tasks);
       res.status(204).send();
-    });
-
-    // FIXME: should this be a POST since it does something?
-    apiRouter.get('/refresh/:trakt_list_user_id/:trakt_list_id/', this.authProvider.requireLogin, async (req, res) => {
-      try {
-        debug('refresh api');
-        const traktListId = req.params.trakt_list_id;
-        const traktListUserId = req.params.trakt_list_user_id;
-        let existingWatchables = await req.models.Watchable.findAll(
-          { where: { trakt_list_id: traktListId } },
-        );
-        this.refreshInBackground(
-          req,
-          traktListUserId,
-          traktListId,
-          existingWatchables,
-        );
-
-        existingWatchables = await req.models.Watchable.findAll(
-          { where: { trakt_list_id: traktListId } },
-        );
-        res.json(existingWatchables);
-      } catch (e) {
-        this.handleError(res, e);
-      }
-    });
-
-    apiRouter.get('/lists', this.authProvider.requireLogin, async (req, res) => {
-      try {
-        const { account } = req;
-        await this.traktClient.importToken(account.trakt_access_token);
-        const response = await this.traktClient.getLists(account.trakt_id);
-        const response2 = await this.traktClient.getCollaborations(account.trakt_id);
-        const result = response.concat(response2);
-        res.json(result);
-      } catch (e) {
-        this.handleError(res, e);
-      }
     });
 
     apiRouter.get('/capabilities', this.authProvider.requireLogin, (req, res) => {
@@ -858,76 +434,6 @@ class Api {
       }
     });
 
-    apiRouter.post(
-      '/trakt/lists/:trakt_list_user_id/:trakt_list_id/items',
-      this.authProvider.requireLogin,
-      async (req, res) => {
-        try {
-          const { type, traktId } = req.body || {};
-          if (!type || traktId === undefined || traktId === null) {
-            res.status(400).json({ message: 'body requires type and traktId' });
-            return;
-          }
-          if (type !== 'show' && type !== 'movie') {
-            res.status(400).json({ message: 'type must be show or movie' });
-            return;
-          }
-          const traktListId = req.params.trakt_list_id;
-          const traktListUserId = req.params.trakt_list_user_id;
-          await this.traktClient.importToken(req.account.trakt_access_token);
-          const body = type === 'show'
-            ? { shows: [{ ids: { trakt: Number(traktId) } }] }
-            : { movies: [{ ids: { trakt: Number(traktId) } }] };
-          await this.traktClient.addListItems(traktListUserId, traktListId, body);
-
-          const existingWatchables = await req.models.Watchable.findAll(
-            { where: { trakt_list_id: traktListId } },
-          );
-          await this.refresh(req, traktListUserId, traktListId, existingWatchables);
-          const watchables = await req.models.Watchable.findAll(
-            { where: { trakt_list_id: traktListId } },
-          );
-          res.json({ ok: true, watchables });
-        } catch (e) {
-          this.handleError(res, e);
-        }
-      },
-    );
-
-    apiRouter.get('/watchlist/:trakt_list_user_id/:trakt_list_id/', this.authProvider.requireLogin, async (req, res) => {
-      try {
-        const traktListId = req.params.trakt_list_id;
-        const traktListUserId = req.params.trakt_list_user_id;
-        const sort = req.query.sort || 'least_watched';
-        const order = watchlistSortOrder(sort);
-        const showHidden = req.query.hidden === 'true';
-        const filters = parseListFilters(req.query);
-        const where = buildWatchlistWhere({
-          traktListId,
-          showHidden,
-          ...filters,
-        });
-
-        const findAllOptions = {
-          where,
-          order,
-          include: [recommendersInclude(req.models)],
-        };
-        let existingWatchables = await req.models.Watchable.findAll(findAllOptions);
-        const { awaited } = await this.maybeRefreshIfStale(
-          req,
-          traktListUserId,
-          traktListId,
-        );
-        if (awaited) {
-          existingWatchables = await req.models.Watchable.findAll(findAllOptions);
-        }
-        res.json(existingWatchables.map(watchableToBrowseJson));
-      } catch (e) {
-        this.handleError(res, e);
-      }
-    });
-
     apiRouter.post('/play/:service_type/:id/', this.authProvider.requireLogin, async (req, res) => {
       try {
         const result = await this.playWatchable(req, req.params.service_type, await req.models.Watchable.findByPk(req.params.id));
@@ -1059,37 +565,43 @@ class Api {
           res.status(404).json({ message: 'not found' });
           return;
         }
-        if (watchable.local) {
-          await watchable.destroy();
-          res.status(204).send();
+        // Phase 2: purely local destroy — no Trakt write, no list-data
+        // requirements. Episodes, recommender joins, and the watchable's
+        // notifications are removed explicitly (the migration-created
+        // Episodes table has no FK, despite the association's onDelete).
+        await req.models.Episode.destroy({ where: { watchable_id: watchable.id } });
+        await req.models.WatchablePerson.destroy({ where: { watchableId: watchable.id } });
+        await req.models.Notification.destroy({ where: { watchable_id: watchable.id } });
+        await watchable.destroy();
+        res.status(204).send();
+      } catch (e) {
+        this.handleError(res, e);
+      }
+    });
+
+    // On-demand "new episodes" check for one show (phase 2 replaces the
+    // 24h refresh with explicit checks).
+    apiRouter.post('/watchables/:id/check-episodes', this.authProvider.requireLogin, async (req, res) => {
+      try {
+        const watchable = await req.models.Watchable.findOne({
+          where: { id: req.params.id },
+        });
+        if (!watchable) {
+          res.status(404).json({ message: 'not found' });
           return;
         }
-        if (!watchable.trakt_list_id || !watchable.trakt_id
-            || (watchable.media_type !== 'movie' && watchable.media_type !== 'show')) {
-          res.status(400).json({
-            message: 'cannot delete this synced item (missing Trakt list data); refresh the watchlist or remove it on Trakt',
-          });
-          return;
-        }
-        const slug = watchable.trakt_list_user_slug != null
-          ? String(watchable.trakt_list_user_slug).trim()
-          : '';
-        const listOwner = slug || (req.account.trakt_username != null
-          ? String(req.account.trakt_username).trim()
-          : '');
-        if (!listOwner) {
-          res.status(400).json({
-            message: 'cannot determine Trakt list owner; refresh the watchlist once or log in again',
-          });
+        if (watchable.media_type !== 'show') {
+          res.status(400).json({ message: 'episode checks only apply to shows' });
           return;
         }
         await this.traktClient.importToken(req.account.trakt_access_token);
-        const body = watchable.media_type === 'show'
-          ? { shows: [{ ids: { trakt: Number(watchable.trakt_id) } }] }
-          : { movies: [{ ids: { trakt: Number(watchable.trakt_id) } }] };
-        await this.traktClient.removeListItems(listOwner, watchable.trakt_list_id, body);
-        await watchable.destroy();
-        res.status(204).send();
+        const out = await checkWatchableEpisodes(req.models, watchable);
+        res.json({
+          checked: 1,
+          newNotifications: out.notifications.length,
+          created: out.created,
+          notifications: out.notifications,
+        });
       } catch (e) {
         this.handleError(res, e);
       }
@@ -1173,16 +685,14 @@ class Api {
         const episode = await req.models.Episode.findOne({
           where: { watchable_id: req.params.id, id: req.params.episodeId },
         });
-        const tasks = [];
-        episode.watched = req.body.watched;
-        tasks.push(episode.save());
-        if (episode.watched) {
-          tasks.push((async () => {
-            await this.traktClient.importToken(req.account.trakt_access_token);
-            await this.traktClient.setWatched(req.account.trakt_id, 'episode', episode.trakt_id);
-          })());
+        if (!episode) {
+          res.status(404).json({ message: 'not found' });
+          return;
         }
-        await Promise.all(tasks);
+        // Phase 2: purely local watched toggle — the setWatched scrobble
+        // branch is deleted (per-user tokens go in phase 3).
+        episode.watched = req.body.watched;
+        await episode.save();
         res.json(episode);
       } catch (e) {
         this.handleError(res, e);
@@ -1367,6 +877,7 @@ class Api {
       } catch (e) {
         debug(e);
         Sentry.captureException(e);
+        res.status(502).json({ message: 'poster download failed' });
       }
     });
 
@@ -1374,6 +885,16 @@ class Api {
       authProvider: this.authProvider,
       traktClient: this.traktClient,
       playWatchable: (req, serviceType, watchable) => this.playWatchable(req, serviceType, watchable),
+    });
+    // Local lists: CRUD, items, and on-demand episode checks. The route
+    // module also registers its Trakt client with the episode check
+    // service (shared with /watchables/:id/check-episodes above).
+    mountListRoutes(apiRouter, {
+      authProvider: this.authProvider,
+      traktClient: this.traktClient,
+      createWatchable: (models, listId, traktItem, genreToMoodsMap) => (
+        this.createWatchable(models, listId, traktItem, genreToMoodsMap)
+      ),
     });
     mountRogerEbertRoutes(apiRouter, { authProvider: this.authProvider });
     mountTrailerRoutes(apiRouter, {

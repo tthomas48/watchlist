@@ -1,6 +1,7 @@
 # Phase 2 — Local lists: own CRUD, refresh pipeline deleted
 
-Status: **Planned**. Depends on: [Phase 1](./PHASE1_FOUNDATION.md).
+Status: **Shipped** — implementation notes in [§9](#9-implementation-notes-shipped).
+Depends on: [Phase 1](./PHASE1_FOUNDATION.md).
 
 **Goal:** lists become first-class rows in the user's own DB. Adding, removing,
 and watched state are pure local operations. The entire 24h Trakt refresh
@@ -177,5 +178,154 @@ of a CLI prerequisite.
   `legacyInstall` ("Found a legacy single-user install — enter your email
   to convert it"); the `App.jsx` first-run gate already routes there.
 - Tests: the status flag; route gating (403 once any account exists);
-  conversion-via-route with the existing fixture sqlite and a mocked
+  conversion-via-route with a programmatic fixture sqlite and a mocked
   mailer; the conversion script's tests now run against the extracted core.
+
+---
+
+## 9. Implementation notes (shipped)
+
+Everything in §1–§8 landed as written, with the deviations below (all
+verified against the one real legacy install before shipping; `pnpm test`
+54 suites / 297 tests green, `pnpm run lint` clean).
+
+**Route/behavior details beyond the table in §1:**
+
+- Notifications: the DELETE sibling route was repointed alongside the GET
+  (`/api/notifications/:list_id/:notification_id/`) — same handler family,
+  and the UI dismiss path needs it.
+- `searchByTraktId` passes `extended: 'full'` (the §1 "search.id, extended
+  full" hydration).
+- `POST /api/lists/:id/items` rejects a duplicate add with **409 + the
+  existing row** (matched on `trakt_id`); the old flow silently no-oped.
+- `GET /api/lists/:id/items` 404s on an unknown list id (the old watchlist
+  route returned `[]`; a 404 lets the UI detect deleted lists).
+- Per-show check response: `{ checked, newNotifications, created,
+  notifications }`; list-level: `{ checked, newNotifications, failures }` —
+  `failures` counts per-show errors that were caught, so one broken show
+  never fails the whole check.
+- Vote-session cancellation on list delete keeps the rows (`status:
+  'cancelled'`, matching `cancelSession`) and releases their control-plane
+  `VoteCodeIndex` entries so open joins stop resolving.
+- `vote-sessions` create validates `list_id` (400) and the list's
+  existence (404) before pooling.
+
+**Deliberate deviations (both required for correctness):**
+
+1. **Auto-advance was not actually local.** §1 says show auto-advance
+   "stays exactly as-is — it was already local", but
+   `getNextUnwatchedId` selected the episode's `trakt_id` while
+   `markWatched` looked the row up by local `id` — the local write never
+   matched, and the Trakt scrobble was the only effect (verified: episode
+   `id` and `trakt_id` value spaces are disjoint in the real install).
+   Deleting the scrobble as-is would have left auto-advance dead, so
+   `getNextUnwatchedId` now selects the local `id`; auto-advance now
+   genuinely works, locally.
+2. **No FK cascade exists.** §1 says "episodes cascade via existing FK",
+   but the migration-created `Episodes` table has no FK constraint
+   (Sequelize's software cascade only applies to `sync()`-created tables).
+   Both `DELETE /api/watchables/:id` and `DELETE /api/lists/:id` destroy
+   episodes and `WatchablePeople` joins explicitly.
+
+**Service shape (§3):** signatures match the doc exactly
+(`checkWatchableEpisodes(models, watchable)`,
+`checkListEpisodes(models, listId)`); the Trakt client is registered once
+via `configureEpisodeCheckService({ traktClient })` (called by
+`mountListRoutes`), following the codebase's `configureMetaDb` /
+`configureTenantManager` singleton pattern — phase 3's app client and sweep
+swap the registration, nothing else. Both documented `refreshEpisodes` bugs
+are fixed (notifications awaited; empty-map guards instead of `Math.max`
+over possibly-empty objects), inserts use `findOrCreate`, and notifications
+are skipped (debug-logged) for list-less watchables, which could never be
+displayed. `syncStreamingServiceIds` + `syncStaleStreamingSnapshots` moved
+onto `checkListEpisodes` as planned and are best-effort.
+
+**Migrations (§5):** names are `20261201000000-drop-refresh-statuses.js`,
+`20261201000050-drop-vote-session-trakt-columns.js` (the VoteSessions
+trakt columns got their own file), and
+`20261201010000-episodes-unique-index.js` (dedupe keeps the lowest id; the
+one real legacy install had zero duplicates). The `Episode` model also
+declares the composite unique so `sync()`-based test DBs match production.
+
+**Conversion wizard (§8):**
+
+- `convertLegacyInstall({ dataDir, legacyDb, email, traktNames, force,
+  meta })` — the optional injected `meta` handle lets the route reuse the
+  live control-plane singleton; the CLI creates and configures its own.
+  `issueLink` is lazily required inside the function (the auth provider
+  imports this module for the route — a top-level import would be
+  circular).
+- `POST /api/auth/migrate` holds an in-process `legacyConversionInFlight`
+  guard so two concurrent first-run conversions cannot race each other
+  into the same tenant dir.
+- The `AUTOMATION_API_KEY` token is printed by the CLI and logged to the
+  **server console** by the route — never in an HTTP response (it is a
+  credential in a pre-auth route).
+- Verified end-to-end against a copy of the developer's real legacy DB
+  (258 watchables, 24,903 episodes, 194 notifications, 5 lists, 4 vote
+  sessions): original untouched, `.bak` written, all three new migrations
+  applied, unique index present, login link issued. Committed tests use a
+  programmatic fixture (`tests/legacy_fixture.js`) — no real data or
+  tokens enter the repo.
+
+**Frontend (§4):**
+
+- `ListPicker` keeps the `watchlist.trakt_list` localStorage **key** and
+  migrates its **value**: match by local id, then by Trakt provenance
+  (`Lists.trakt_list_id`) so a converted install keeps its selected list,
+  else the first list; no lists → selection cleared. The ⋮ menu
+  (create / rename / delete-with-confirm) sits next to the select.
+- Per-list viewMode/videoStore localStorage maps were keyed by Trakt list
+  id and reset to defaults once (accepted one-time UX reset).
+- `AddItem` sends `personIds` in the add body; the follow-up
+  `saveWatchable` runs only when a streaming provider link was picked.
+- `canDeleteWatchable` in the edit dialog collapsed to "always" (delete
+  is local).
+- `CheckEpisodesButton` toasts "Checked N shows — M new notification(s)"
+  (or "no new episodes").
+
+**Docs:** `docs/BUSINESS_LOGIC.md` "List refresh on GET /api/watchlist"
+rewritten as "List reads, CRUD, and episode checks"; the related
+"on list refresh" mentions (metadata, trailers, posters, sort, MotN batch)
+repointed to add-time / the list-level check. `.env.example` documents the
+wizard's use of `SQLITE_STORAGE`.
+
+**Pre-merge audit round (all high/medium findings fixed before shipping):**
+
+- **Legacy duplicate episodes** could fail the conversion against the new
+  unique index, unrecoverably — the copy now dedupes on read
+  (`MIN(id) GROUP BY watchable_id, season, episode`; skipped count
+  reported as `duplicateEpisodesSkipped`).
+- **Legacy local-only rows** (no `trakt_list_id`) now convert into a
+  fallback **"Local" list** instead of `list_id = null` (invisible
+  everywhere); count reported as `localOnlyWatchables`. The one real
+  legacy install has zero such rows — defensive.
+- Add-item validates `personIds` **before** creating the row (a failed
+  people write used to orphan it; the retry dead-ended on the 409), and
+  the duplicate 409 check matches **`media_type` too** (Trakt movie/show
+  ids are separate namespaces, so a same-id cross-type add was a false
+  409).
+- Episode checks skip **null/empty season/episode rows** before numeric
+  coercion (`Number(null) === 0` fabricated S0E0 junk that corrupted the
+  diff and auto-advance ordering), and notification counts only include
+  rows actually created.
+- `DELETE /lists/:id` runs in **one transaction** (crash/concurrent-add
+  safety); the control-plane `VoteCodeIndex` release commits after.
+- `DELETE /watchables/:id` also destroys the watchable's notification
+  rows; `POST /img/:watchable_id` now responds 502 on fetch failure
+  (previously hung).
+- `/auth/setup` and `/auth/migrate` share one **first-run in-flight
+  gate** (a conversion could no longer race a concurrent setup into a
+  second first account); the migrate route's 500 response is generic
+  (raw error messages could name server paths to pre-auth callers).
+- `Watchable` sortable-title hooks are null-safe (legacy NULL titles
+  crashed the conversion); the conversion stopped passing the dropped
+  VoteSessions trakt columns; the frontend treats a **409 duplicate add
+  as success** (closes and refreshes instead of dead-ending the dialog).
+- Deferred with rationale: the shared per-process TraktClient token race
+  is the phase-1 known gap that phase 3's app client removes; the
+  migration's NULL-row dedupe collapse is acceptable (junk rows).
+
+**Carry-overs:** none — phase 3 receives a clean handoff: the sweep script
+reuses `checkListEpisodes` unchanged, and the `local` / `trakt_list_id`
+watchable columns survive until their planned phase-3 removal.

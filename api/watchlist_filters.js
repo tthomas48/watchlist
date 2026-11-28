@@ -118,7 +118,7 @@ function hasPlayUrlWhere() {
  * All set facets combine with AND.
  *
  * @param {object} opts
- * @param {string} opts.traktListId
+ * @param {number|string} opts.listId local Lists.id
  * @param {boolean} [opts.showHidden]
  * @param {string|null} [opts.genre]
  * @param {string|null} [opts.mood]
@@ -129,7 +129,7 @@ function hasPlayUrlWhere() {
  * @param {boolean} [opts.video_store] when true, include titles without web_url
  */
 function buildWatchlistWhere({
-  traktListId,
+  listId,
   showHidden = false,
   genre = null,
   mood = null,
@@ -139,7 +139,7 @@ function buildWatchlistWhere({
   personId = null,
   video_store: videoStore = false,
 }) {
-  const and = [{ trakt_list_id: String(traktListId) }];
+  const and = [{ list_id: Number(listId) }];
 
   if (!showHidden) {
     and.push({ [Op.or]: [{ hidden: false }, { hidden: null }] });

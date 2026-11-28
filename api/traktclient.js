@@ -100,6 +100,8 @@ class TraktClient {
 
   /**
    * Resolve a movie or show by Trakt id (for validation / hydration).
+   * `extended: full` gives overview/year/trailer/genres for the add-item
+   * route's local Watchable (phase 2).
    * @param {'movie'|'show'} mediaType
    * @param {string|number} traktId
    * @returns {Promise<Array>} Trakt search.id rows, e.g. [{ movie: {...} }].
@@ -113,7 +115,7 @@ class TraktClient {
     if (!t) {
       throw new Error('type must be movie or show');
     }
-    return this.traktClient.search.id({ id_type: 'trakt', id, type: t });
+    return this.traktClient.search.id({ id_type: 'trakt', id, type: t, extended: 'full' });
   }
 
   async getImages(ids) {

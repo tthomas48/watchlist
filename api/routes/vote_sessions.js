@@ -52,8 +52,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
     asyncHandler(async (req, res) => {
       const reqBody = req.body || {};
       const {
-        trakt_list_id: traktListId,
-        trakt_list_user_slug: traktListUserSlug,
+        list_id: listId,
         service_type: serviceType,
         genre,
         mood,
@@ -65,8 +64,14 @@ function mountVoteSessionRoutes(apiRouter, deps) {
         videoStore: videoStoreCamel,
         use_list_filters: useListFilters,
       } = reqBody;
-      if (!traktListId || !traktListUserSlug) {
-        res.status(400).json({ message: 'trakt_list_id and trakt_list_user_slug are required' });
+      const parsedListId = Number(listId);
+      if (!Number.isFinite(parsedListId) || parsedListId < 1) {
+        res.status(400).json({ message: 'list_id is required' });
+        return;
+      }
+      const list = await req.tenant.models.List.findByPk(parsedListId);
+      if (!list) {
+        res.status(404).json({ message: 'list not found' });
         return;
       }
       let parsedPersonId = null;
@@ -79,8 +84,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
       const videoStoreRaw = videoStoreSnake != null ? videoStoreSnake : videoStoreCamel;
       const service = new VoteSessionService({ models: req.tenant.models });
       const session = await service.createSession({
-        traktListId: String(traktListId),
-        traktListUserSlug: String(traktListUserSlug),
+        listId: parsedListId,
         serviceType: serviceType || 'adb-googletv',
         genre: genre || null,
         mood: mood || null,

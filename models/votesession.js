@@ -16,8 +16,6 @@ module.exports = (sequelize, DataTypes) => {
       primaryKey: true,
     },
     code: DataTypes.STRING(8),
-    trakt_list_id: DataTypes.STRING,
-    trakt_list_user_slug: DataTypes.STRING,
     list_id: DataTypes.INTEGER,
     status: DataTypes.STRING,
     phase: DataTypes.STRING,

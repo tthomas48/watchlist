@@ -1,4 +1,5 @@
 // global test, expect, describe, it
+const { Op } = require('sequelize');
 const {
   remainingPoolIds,
   tallyRound1Votes,
@@ -10,7 +11,6 @@ const {
   sessionAllowsWatchable,
   visibleWatchablesWhere,
 } = require('./vote_session_service');
-const { Op } = require('sequelize');
 
 describe('vote_session_service helpers', () => {
   it('generateSessionCode produces requested length', () => {
@@ -135,24 +135,24 @@ describe('vote_session_service helpers', () => {
 
 describe('visibleWatchablesWhere', () => {
   it('includes non-hidden and null hidden watchables', () => {
-    const where = visibleWatchablesWhere('12345');
+    const where = visibleWatchablesWhere(123);
     expect(where[Op.and]).toEqual(
       expect.arrayContaining([
-        { trakt_list_id: '12345' },
+        { list_id: 123 },
         { [Op.or]: [{ hidden: false }, { hidden: null }] },
       ]),
     );
   });
 
   it('defaults to playable-only; video_store shows all', () => {
-    const playable = visibleWatchablesWhere('12345');
-    const all = visibleWatchablesWhere('12345', { video_store: true });
+    const playable = visibleWatchablesWhere(123);
+    const all = visibleWatchablesWhere(123, { video_store: true });
     expect(playable[Op.and].length).toBeGreaterThan(all[Op.and].length);
   });
 
   it('applies mood filter when provided', () => {
-    const base = visibleWatchablesWhere('12345');
-    const filtered = visibleWatchablesWhere('12345', { mood: 'comfort' });
+    const base = visibleWatchablesWhere(123);
+    const filtered = visibleWatchablesWhere(123, { mood: 'comfort' });
     expect(filtered[Op.and].length).toBeGreaterThan(base[Op.and].length);
   });
 });
@@ -174,16 +174,15 @@ describe('VoteSessionService.createSession', () => {
 
     await service.createSession({
       hostUserId: 1,
-      traktListId: 555,
-      traktListUserSlug: 'me',
+      listId: 555,
     });
 
     expect(findAll).toHaveBeenCalledWith({
-      where: visibleWatchablesWhere('555'),
+      where: visibleWatchablesWhere(555),
     });
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
       pool_ids: [1, 2],
-      trakt_list_id: 555,
+      list_id: 555,
     }));
   });
 
@@ -200,15 +199,14 @@ describe('VoteSessionService.createSession', () => {
 
     await service.createSession({
       hostUserId: 1,
-      traktListId: '555',
-      traktListUserSlug: 'me',
+      listId: 555,
       use_list_filters: true,
       mood: 'comfort',
       genre: 'comedy',
     });
 
     expect(findAll).toHaveBeenCalledWith({
-      where: visibleWatchablesWhere('555', { mood: 'comfort', genre: 'comedy' }),
+      where: visibleWatchablesWhere(555, { mood: 'comfort', genre: 'comedy' }),
     });
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
       pool_ids: [7],
@@ -228,14 +226,13 @@ describe('VoteSessionService.createSession', () => {
 
     await service.createSession({
       hostUserId: 1,
-      traktListId: '555',
-      traktListUserSlug: 'me',
+      listId: 555,
       use_list_filters: true,
       personId: 12,
     });
 
     expect(findAll).toHaveBeenCalledWith({
-      where: visibleWatchablesWhere('555', { personId: 12 }),
+      where: visibleWatchablesWhere(555, { personId: 12 }),
     });
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
       pool_ids: [3],
@@ -252,8 +249,7 @@ describe('VoteSessionService.createSession', () => {
 
     await expect(service.createSession({
       hostUserId: 1,
-      traktListId: '123',
-      traktListUserSlug: 'me',
+      listId: 123,
     })).rejects.toMatchObject({
       message: 'No watchables available for voting on this list',
       status: 400,
@@ -270,8 +266,7 @@ describe('VoteSessionService.createSession', () => {
 
     await expect(service.createSession({
       hostUserId: 1,
-      traktListId: '123',
-      traktListUserSlug: 'me',
+      listId: 123,
       use_list_filters: true,
       mood: 'scary',
     })).rejects.toMatchObject({

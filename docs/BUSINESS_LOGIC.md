@@ -53,27 +53,26 @@ Related: [VOTING_SESSIONS.md](./VOTING_SESSIONS.md), [ANDROID_VOTING_HOST.md](./
 | Duplicate display names | Allowed |
 | Revote same item | Upsert — one vote per participant per phase/item |
 
-## List refresh on GET /api/watchlist
+## List reads, CRUD, and episode checks
 
-- Watchlist JSON is served from the local DB (filtered/sorted rows).
-- When `RefreshStatuses.lastRefresh` for the list is older than **24 hours** (or missing), Trakt sync is kicked off.
-- If the list already has rows, refresh runs **in the background** and the response returns current DB rows immediately (no wait for Trakt).
-- If the list has **no** rows yet, GET **awaits** the first sync so a never-synced list is not returned as `[]`.
-- Manual `GET /api/refresh/...` always starts refresh in the background and returns current rows.
-- `POST` add-to-list still **awaits** refresh after mutating Trakt.
+- Lists are rows in the account's own DB (`Lists`): create / rename / reorder / delete are local operations (`GET/POST/PATCH/DELETE /api/lists`). Deleting a list destroys its titles (with episodes and recommender joins), its notifications, and cancels its active vote sessions.
+- Watchlist JSON is served from the local DB (filtered/sorted rows) — **list reads never trigger network I/O**.
+- Trakt is the search/metadata source only: `POST /api/lists/:id/items` hydrates a title via `search.id` (extended full) and stores it locally, poster prefetched, genres → moods applied. Adding never writes to Trakt.
+- "New episodes" is an explicit, on-demand check: per-show (`POST /api/watchables/:id/check-episodes`) or per-list (`POST /api/lists/:id/check-episodes`, concurrency cap 5). Notifications: `New season.` when the remote max season grew beyond a non-empty local set, `New episodes.` when the latest season's episode count grew. Repeated checks are idempotent — the diff is closed by applying it, and a unique index on `Episodes(watchable_id, season, episode)` makes overlapping checks harmless.
+- Badge freshness is button-driven until phase 3's standalone sweep script ships — a deliberate transitional state, not a regression.
+- `syncStreamingServiceIds` and the MotN snapshot batch (cap 15) ride the list-level check.
 
 ## List sort
 
 - Sort options: least recently watched, recently watched, recently added, A–Z, Z–A.
 - **Recently added** orders by `Watchables.added_at` descending (then id).
-- Trakt list items store `listed_at` in `added_at` on create and on refresh.
-- Local-only items and rows that have not been refreshed yet use when the row was created. The `added_at` migration backfills existing rows from `createdAt`.
+- Titles added from Trakt search carry no `listed_at`, so `added_at` is the local creation time. Local-only items and legacy converted rows keep their existing `added_at`.
 
 ## Watchable metadata
 
-- `overview` and `year` sync from Trakt on list refresh.
+- `overview` and `year` are set from Trakt when a title is added (hydration).
 - `rogerebert_url` is editable in the watchable editor; optional Lookup fills it via slug URL check.
-- Vote serialize includes `year`, `trailerUrl`, and `recommenders` (camelCase). Browse/TV use `/api/watchlist/...` snake_case rows (`overview`, `year`, `rogerebert_url`, `trailer_url`, `genres`, `moods`, `recommenders`) — [TV_BROWSE_METADATA.md](./TV_BROWSE_METADATA.md).
+- Vote serialize includes `year`, `trailerUrl`, and `recommenders` (camelCase). Browse/TV use `/api/lists/:id/items` snake_case rows (`overview`, `year`, `rogerebert_url`, `trailer_url`, `genres`, `moods`, `recommenders`) — [TV_BROWSE_METADATA.md](./TV_BROWSE_METADATA.md).
 - WebUI: poster opens a detail sheet (synopsis, year, Ebert link); Edit is an explicit action from detail or the card menu.
 
 ## Max / HBO Max play URLs
@@ -90,13 +89,13 @@ Related: [VOTING_SESSIONS.md](./VOTING_SESSIONS.md), [ANDROID_VOTING_HOST.md](./
 See [STREAMING_AVAILABILITY.md](./STREAMING_AVAILABILITY.md).
 
 - **Subscription** is the normal save/play path (`web_url` + service ids). Watchables are **never** saved as rental-only.
-- Persist a snapshot (`streaming_options_json`, `streaming_checked_at`) with `subscription` (profile matches) and `other` (non-profile subscription/free). Treat as stale after ~24h; refresh on list refresh (best-effort batch), after add-item save when still stale, or `POST /api/watchables/:id/streaming/refresh`.
+- Persist a snapshot (`streaming_options_json`, `streaming_checked_at`) with `subscription` (profile matches) and `other` (non-profile subscription/free). Treat as stale after ~24h; refresh on the list-level episode check (best-effort batch), after add-item save when still stale, or `POST /api/watchables/:id/streaming/refresh`.
 - Watchlist JSON includes additive `streaming: { checkedAt, stale, subscription, other }` (no rental price lists on rows).
-- **Play URL:** fill/rewrite only from profile `subscription` (missing always; existing when `last_played` null or older than **3 months**). List sync backfills from stored snapshot. Never persist `other` or rent/buy as `web_url`.
+- **Play URL:** fill/rewrite only from profile `subscription` (missing always; existing when `last_played` null or older than **3 months**). The list-level episode check backfills from stored snapshot. Never persist `other` or rent/buy as `web_url`.
 - **Rentals** are on-demand: `GET /api/watchables/:id/rentals` (detail auto-fetches). Short TTL MotN cache; informational only.
 - Opening an other/rent link does not change persisted `web_url` unless the user explicitly edits it.
 - **Video Store Mode:** list/vote default is playable-only (`web_url` set). `video_store=true` shows the full shelf (titles without Play URL). Not a MotN/rentals filter — browse framing only.
-- **Posters:** Trakt-backed titles download/cache posters on add/list refresh (`prefetchMissingPosters`); placeholder JPEGs are retried. Local-only titles still use manual Image URL.
+- **Posters:** Trakt-backed titles download/cache posters on add (single-item prefetch); `/api/img/...` backfills on demand, and placeholder JPEGs are retried. Local-only titles still use manual Image URL.
 
 ---
 
@@ -105,8 +104,7 @@ See [STREAMING_AVAILABILITY.md](./STREAMING_AVAILABILITY.md).
 See [FEEL_LIKE_BROWSING.md](./FEEL_LIKE_BROWSING.md).
 
 - Global catalogs: `Moods`, `Genres`, `GenreMoodMaps` (install-wide). Editable in **Settings → Moods**.
-- Sync Trakt genres onto the watchable on list refresh unless `genres_locked`; derive `moods` from the DB genre→mood map every refresh (including locked titles).
-- Editing genres on a watchable sets `genres_locked` and recomputes moods; custom genres are upserted into the `Genres` catalog.
+- Trakt genres are stored when a title is added (locked rows keep their edited genres); `moods` are derived from the DB genre→mood map. Editing genres on a watchable sets `genres_locked` and recomputes moods; custom genres are upserted into the `Genres` catalog.
 - Saving moods/mappings via `PUT /api/moods` recomputes moods on all watchables.
 - List filters (single-select each, **AND** combined): `genre`, `mood`, `decade`, `media_type`, `q`, `personId`.
 - Video Store Mode (`video_store`) is a view preference (default off = playable-only), not counted as an active facet.
@@ -123,7 +121,7 @@ See [PEOPLE_RECOMMENDERS.md](./PEOPLE_RECOMMENDERS.md).
 - Deleting a person removes join rows; deleting a watchable removes its joins.
 - Browse/watchlist payloads include snake_case `recommenders: [{ id, name, avatar_url }]`.
 - Vote serialize includes camelCase `recommenders: [{ id, name, avatarUrl }]`.
-- `GET /api/watchlist/...?personId=` filters to titles linked to that person.
+- `GET /api/lists/:id/items?personId=` filters to titles linked to that person.
 - Vote session create may pass `personId` with `use_list_filters` to subset `pool_ids`.
 
 ---
@@ -132,7 +130,7 @@ See [PEOPLE_RECOMMENDERS.md](./PEOPLE_RECOMMENDERS.md).
 
 See [TRAILERS.md](./TRAILERS.md).
 
-- `Watchables.trailer_url` syncs from Trakt `trailer` on list refresh (`createWatchable` / `updateWatchable`).
+- `Watchables.trailer_url` is set from Trakt `trailer` when a title is added (add-item hydration).
 - `GET /api/watchables/:id/trailer` returns `{ trailerUrl }`; on miss, looks up Trakt videos, write-through when found.
 - Watchlist rows expose `trailer_url`; vote serialize exposes `trailerUrl`.
 - **Trailer** and **Play** are separate actions; trailer never overwrites `web_url`.

@@ -3,6 +3,12 @@ jest.mock('./mailer', () => ({
   ...jest.requireActual('./mailer'),
   sendLoginLinkEmail: jest.fn().mockResolvedValue({ delivered: false }),
 }));
+// The migrate route fetches Trakt list names; keep it entirely offline.
+jest.mock('../traktclient', () => jest.fn().mockImplementation(() => ({
+  importToken: jest.fn().mockResolvedValue(undefined),
+  getLists: jest.fn().mockResolvedValue([]),
+  getCollaborations: jest.fn().mockResolvedValue([]),
+})));
 
 const fs = require('fs');
 const path = require('path');
@@ -10,6 +16,7 @@ const mailer = require('./mailer');
 const AuthProvider = require('./auth_provider');
 const { sha256Hex, generateApiToken } = require('./account_tokens');
 const { setupMetaDb, repoRoot } = require('../../tests/db_fixtures');
+const { createLegacyDb } = require('../../tests/legacy_fixture');
 // Meta migrations run per file; allow generous time under load.
 jest.setTimeout(60000);
 
@@ -25,6 +32,13 @@ let tenants;
 let provider;
 let routes;
 let ipCounter = 0;
+let savedDataDir;
+let savedSqliteStorage;
+let savedAutomationKey;
+
+function legacyPath() {
+  return path.join(fixture.dataDir, 'watchlist.sqlite');
+}
 
 function makeReq(overrides = {}) {
   ipCounter += 1;
@@ -116,7 +130,14 @@ function tokenFromMail() {
 }
 
 beforeAll(async () => {
+  savedDataDir = process.env.DATA_DIR;
+  savedSqliteStorage = process.env.SQLITE_STORAGE;
+  savedAutomationKey = process.env.AUTOMATION_API_KEY;
   fixture = await setupMetaDb();
+  // defaultLegacyDbPath() and the route's dataDir must both point here.
+  process.env.DATA_DIR = fixture.dataDir;
+  delete process.env.SQLITE_STORAGE;
+  delete process.env.AUTOMATION_API_KEY;
   ({ models } = fixture.meta);
   tenants = configureTenantManager({
     dataDir: fixture.dataDir,
@@ -132,10 +153,21 @@ beforeAll(async () => {
 afterAll(async () => {
   await tenants.closeAll();
   await fixture.cleanup();
+  if (savedDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = savedDataDir;
+  if (savedSqliteStorage === undefined) delete process.env.SQLITE_STORAGE;
+  else process.env.SQLITE_STORAGE = savedSqliteStorage;
+  if (savedAutomationKey === undefined) delete process.env.AUTOMATION_API_KEY;
+  else process.env.AUTOMATION_API_KEY = savedAutomationKey;
 });
 
 afterEach(() => {
   jest.restoreAllMocks();
+  [legacyPath(), `${legacyPath()}.bak`].forEach((file) => {
+    if (fs.existsSync(file)) {
+      fs.unlinkSync(file);
+    }
+  });
 });
 
 beforeEach(async () => {
@@ -366,12 +398,88 @@ describe('GET /auth/status', () => {
     let res = makeRes();
     await callRoute(routes.get['/auth/status'], makeReq(), res);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ setupRequired: true });
+    expect(res.body).toEqual({ setupRequired: true, legacyInstall: false });
 
     await models.Account.create({ email: 'status@example.com' });
     res = makeRes();
     await callRoute(routes.get['/auth/status'], makeReq(), res);
-    expect(res.body).toEqual({ setupRequired: false });
+    expect(res.body).toEqual({ setupRequired: false, legacyInstall: false });
+  });
+
+  it('reports legacyInstall when a legacy DB sits at the default path', async () => {
+    fs.writeFileSync(legacyPath(), '');
+    const res = makeRes();
+    await callRoute(routes.get['/auth/status'], makeReq(), res);
+    expect(res.body).toEqual({ setupRequired: true, legacyInstall: true });
+  });
+
+  it('never reports legacyInstall after an account exists', async () => {
+    await models.Account.create({ email: 'status-owner@example.com' });
+    fs.writeFileSync(legacyPath(), '');
+    const res = makeRes();
+    await callRoute(routes.get['/auth/status'], makeReq(), res);
+    expect(res.body).toEqual({ setupRequired: false, legacyInstall: false });
+  });
+});
+
+describe('POST /auth/migrate', () => {
+  it('converts a legacy install through the route', async () => {
+    const legacy = await createLegacyDb(legacyPath());
+    await legacy.close();
+
+    const res = makeRes();
+    await callRoute(routes.post['/auth/migrate'], makeReq({
+      body: { email: '  Owner@Example.COM ' },
+    }), res);
+    expect(res.statusCode).toBe(201);
+    expect(res.body).toEqual({ email: 'owner@example.com' });
+
+    const account = await models.Account.findOne({ where: { email: 'owner@example.com' } });
+    expect(account.role).toBe('admin');
+    expect(account.trakt_id).toBe('legacy-user-1');
+    const token = await models.EmailToken.findOne({ where: { account_id: account.id } });
+    expect(token.type).toBe('login');
+    expect(token.token_hash).toBe(sha256Hex(tokenFromMail()));
+    expect(mailer.sendLoginLinkEmail).toHaveBeenCalledTimes(1);
+    expect(await models.VoteCodeIndex.count({ where: { code: 'LEGACY01' } })).toBe(1);
+
+    const tenant = await tenants.forAccount(account.id);
+    expect(await tenant.models.List.count()).toBe(2);
+    expect(await tenant.models.Watchable.count()).toBe(3);
+    expect(await tenant.models.Episode.count()).toBe(2);
+  });
+
+  it('is locked out once an account exists', async () => {
+    await models.Account.create({ email: 'already@example.com' });
+    const legacy = await createLegacyDb(legacyPath());
+    await legacy.close();
+
+    const res = makeRes();
+    await callRoute(routes.post['/auth/migrate'], makeReq({
+      body: { email: 'owner@example.com' },
+    }), res);
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ message: 'setup already completed' });
+    expect(mailer.sendLoginLinkEmail).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid email with 400', async () => {
+    fs.writeFileSync(legacyPath(), '');
+    const res = makeRes();
+    await callRoute(routes.post['/auth/migrate'], makeReq({
+      body: { email: 'nope' },
+    }), res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ message: 'a valid email is required' });
+  });
+
+  it('rejects a missing legacy database with 400', async () => {
+    const res = makeRes();
+    await callRoute(routes.post['/auth/migrate'], makeReq({
+      body: { email: 'owner@example.com' },
+    }), res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ message: 'no legacy install found' });
   });
 });
 
