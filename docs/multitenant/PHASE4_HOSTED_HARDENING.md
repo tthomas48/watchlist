@@ -151,13 +151,20 @@ below (`pnpm test` 60 suites / 400 tests green, `pnpm run lint` clean).
   tenant DB open) without breaking its all-awaited middleware shape.
 - **Vote read budget deviation:** the doc's flat 30/min for unauth vote
   routes could not cover clients polling session state — the shipped
-  clients polled every 1s (60 req/min per client). The clients now poll
-  every **5s** (`VoteHost`/`VoteMobile`), mutations (join/start/vote) keep
-  the doc's 30/min per IP, and the session-read/poster routes get 60/min
-  per IP. Recorded here and in the route code.
+  clients polled every 1s (60 req/min per client), and a voting party
+  shares one NAT IP. The clients now poll every **5s**
+  (`VoteHost`/`VoteMobile`); mutations (join/start/vote) keep the doc's
+  30/min per IP, session reads get 300/min per IP (≈25 polling clients
+  behind one address — sized for parties, since reads are cheap DB
+  lookups and the budget only guards hammering), and posters get their
+  own 120/min bucket so image bursts cannot crowd out polling.
+  Recorded here and in the route code.
 - Trakt-read sub-budget (30/min per account) is one limiter instance per
-  surface: `/trakt/search`, `/watchables/:id/check-episodes`, and the
-  list-level `/lists/:id/check-episodes`.
+  surface: `/trakt/search`, `/watchables/:id/check-episodes`, the
+  list-level `/lists/:id/check-episodes`, **and `/img/trakt/...`** —
+  the poster backfill does uncached Trakt lookups for caller-chosen
+  trakt_ids, so leaving it at the 600/min API budget alone would have
+  left the shared key unprotected.
 - `POST /auth/device` gained the auth-surface IP limiter (§1's table
   predates noticing it was unlimited; it mints sessions from an
   unauthenticated request).
@@ -175,8 +182,15 @@ below (`pnpm test` 60 suites / 400 tests green, `pnpm run lint` clean).
 - Session/proxy config extracted into testable `api/session_config.js`:
   `maxAge` now sits at `cookie.maxAge` (the one-week rolling cookie is
   finally in effect), `trust proxy` is gated on the new `TRUST_PROXY` env,
-  and cookie hardening applies in production **or** behind an explicit
-  proxy. `.env.example` documents `TRUST_PROXY`.
+  and cookie hardening is split: `TRUST_PROXY` pairs `SameSite=None`
+  with `secure: 'auto'` (the cookie follows `X-Forwarded-Proto` — Secure
+  behind the TLS-terminating proxy, the documented shape; forcing Secure
+  over a plain-http proxy hop would make the cookie unsendable), while
+  direct-exposure production keeps the legacy unconditional
+  `SameSite=None; Secure` pair for the HA-panel-iframe case. Boot logs
+  warn about the two silent misconfigurations (`proxyConfigWarnings`:
+  TRUST_PROXY with an `http://` APP_URL; proxy-less production).
+  `.env.example` documents `TRUST_PROXY`.
 - `handleError` in production returns `{ message }` only — the intended
   message for 4xx, a generic line for 5xx; full detail (incl. stacks)
   stays on non-production and the debug log.
@@ -203,27 +217,40 @@ below (`pnpm test` 60 suites / 400 tests green, `pnpm run lint` clean).
   per 10 minutes) from the issue and redeem paths; no timer.
 - Enumeration tests were sharpened to the property that actually matters:
   the response must be a function of the request input only — register
-  was compared before/after the account exists for the same email.
+  was compared before/after the account exists for the same email, and
+  the email-change conflict path issues its link fire-and-forget so the
+  success and conflict paths are also latency-identical, not just
+  shape-identical.
 
 **Export (§4):**
 
 - **archiver is pinned to v7** — v8 is ESM-only and this backend is
   CommonJS (`require('archiver')` fails outright on v8). Re-evaluate only
   when the codebase itself moves to ESM.
-- `applyConnectionPragmas` (WAL + `busy_timeout=5000`) now runs on every
-  SQLite open — meta at boot and each tenant on open, via the shared
-  migration runner. This makes the overview's "WAL + busy_timeout cover
-  the sweep overlap" statement actually true (it previously was not
-  configured anywhere) and gives the export's
-  `PRAGMA wal_checkpoint(TRUNCATE)` something to do. The export test
-  proves the checkpoint by writing rows immediately before export and
-  loading the extracted sqlite.
+- `applyConnectionPragmas` (WAL) now runs once per SQLite open — meta at
+  boot and each tenant on open, via the shared migration runner — making
+  the overview's "WAL + busy_timeout cover the sweep overlap" statement
+  true. `busy_timeout` is per-connection state, so it rides the pool's
+  `afterCreate` hook (`sqliteAfterCreate`, wired into both Sequelize
+  factories) rather than a one-shot pragma that only the migration
+  connection would keep.
+- The export's `watchlist.sqlite` is a **`VACUUM INTO` snapshot**, not
+  the live file: a plain file copy can be torn by concurrent writes (the
+  episode sweep overlaps the web process by design) or silently miss WAL
+  frames a busy checkpoint could not fold in, and `VACUUM INTO` is
+  SQLite's online backup — committed, consistent, independent of
+  concurrent writers. The `PRAGMA wal_checkpoint(TRUNCATE)` still runs
+  first as hygiene (phase 5 documents backups as "checkpoint + copy").
+  The export test proves the snapshot by writing rows immediately before
+  export and loading the extracted sqlite.
 - Zip layout matches the phase-5 drop-in contract:
   `watchlist.sqlite`, `img/local/…`, `img/people/…`, filename
   `watchlist-export-YYYYMMDD.zip`; DEFLATE level 1 (JPEGs and sqlite gain
   nothing from higher effort); missing image dirs are skipped (fresh
-  accounts); mid-stream errors destroy the connection and report to
-  Sentry (no JSON error is possible once headers are on the wire).
+  accounts); the snapshot temp file and its stream are cleaned up on
+  completion, error, and client abort; mid-stream errors destroy the
+  connection and report to Sentry (no JSON error is possible once
+  headers are on the wire).
 - Frontend: Settings → Account gains a **Data → "Download my data"**
   button (XHR-style fetch so the hourly 429 surfaces as a message
   instead of navigating the tab to a JSON error body).
@@ -235,8 +262,11 @@ below (`pnpm test` 60 suites / 400 tests green, `pnpm run lint` clean).
 - `GET /api/admin/accounts` reports per-tenant `lists`/`watchables`
   counts; accounts that never logged in (no tenant file) report zeros
   without forcing their DB into existence. Disable/enable are
-  idempotent; **an admin cannot disable their own account** (there is no
-  re-enable path without an admin — the realistic single-admin lockout).
+  idempotent; **an admin cannot disable their own account**, and the
+  disable runs a post-flip check that reverts the request's own target
+  when it would leave the instance with zero active admins (a
+  pre-check would pass on both sides of two admins racing each other's
+  disable — there is no re-enable path without an admin).
 - Disabling is enforced immediately everywhere it matters: every
   authed request (requireLogin), bearer paths, the export route, and —
   new in phase 4 — the open vote surface: `resolveVoteTenant` checks the
@@ -245,13 +275,18 @@ below (`pnpm test` 60 suites / 400 tests green, `pnpm run lint` clean).
 
 **Deferred audit fixes (§6):**
 
-- The vote race fix is two-part: a module-level per-session write mutex
-  (`serializeSessionWrite`) **and** an under-lock re-read of the session
-  row in `castVote`/`startSession`. The mutex alone was not enough — the
-  routes construct a fresh service per request, and the stale instance
-  the caller held was itself the double-advance vector (a late voter
-  could tally against an already-advanced `current_watchable_id` and
-  push the same finalist twice).
+- The vote race fix is three-part: a module-level per-session write mutex
+  (`serializeSessionWrite`), an under-lock re-read of the session row in
+  `castVote`/`startSession`, and — a pre-merge review finding — the same
+  lock on **every** status write: `cancelSession`, `expireIfNeeded`'s
+  cancel, and `joinSession`. The mutex alone was not enough on two
+  counts: the routes construct a fresh service per request, and the
+  stale instance the caller held was itself the double-advance vector;
+  and a cancel landing between a vote's under-lock re-read and its
+  advance write would have been overwritten, resurrecting a cancelled
+  session. `joinSession` re-checks lobby status under the lock so a
+  join racing a start cannot slip a participant into an active session
+  (which the all-must-vote tally would then never complete).
 - Ballot stuffing: **participant tokens** (planning decision). Join
   mints a 64-hex secret, stores only its sha256 (`token_hash` on
   `VoteParticipants`, domain migration `20261211000000`, lazily applied

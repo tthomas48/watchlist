@@ -225,7 +225,13 @@ class VoteSessionService {
       return session;
     }
     if (session.expires_at && new Date(session.expires_at) < new Date()) {
-      await session.update({ status: STATUS.CANCELLED });
+      // Status writes go through the same per-session lock as votes
+      // (phase 4 §6): a cancel racing an in-flight castVote must land
+      // either before its under-lock re-read (which then rejects) or
+      // after its advance — never overwritten by it.
+      await serializeSessionWrite(session.id, async () => {
+        await session.update({ status: STATUS.CANCELLED });
+      });
       // Sweep the control-plane code row too (phase 4 §2): an expired
       // session's join code stops resolving immediately instead of
       // lingering for its index TTL. Completed sessions keep theirs —
@@ -309,11 +315,6 @@ class VoteSessionService {
       err.status = 404;
       throw err;
     }
-    if (session.status !== STATUS.LOBBY) {
-      const err = new Error('Session is no longer accepting participants');
-      err.status = 400;
-      throw err;
-    }
     const name = String(displayName || '').trim();
     if (!name) {
       const err = new Error('displayName is required');
@@ -322,13 +323,29 @@ class VoteSessionService {
     }
     // Unauthenticated input: cap it (phase 4 §2).
     const participantToken = generateParticipantToken();
-    const participant = await this.models.VoteParticipant.create({
-      vote_session_id: session.id,
-      display_name: name.slice(0, DISPLAY_NAME_MAX),
-      joined_at: new Date(),
-      token_hash: sha256Hex(participantToken),
+    // Under the write lock: a join that raced a concurrent start must
+    // not slip a participant into an already-active session (the
+    // all-must-vote tally would then never complete).
+    return serializeSessionWrite(session.id, async () => {
+      const fresh = await this.models.VoteSession.findByPk(session.id);
+      if (!fresh) {
+        const err = new Error('Session not found');
+        err.status = 404;
+        throw err;
+      }
+      if (fresh.status !== STATUS.LOBBY) {
+        const err = new Error('Session is no longer accepting participants');
+        err.status = 400;
+        throw err;
+      }
+      const participant = await this.models.VoteParticipant.create({
+        vote_session_id: fresh.id,
+        display_name: name.slice(0, DISPLAY_NAME_MAX),
+        joined_at: new Date(),
+        token_hash: sha256Hex(participantToken),
+      });
+      return { participant, session: fresh, participantToken };
     });
-    return { participant, session, participantToken };
   }
 
   /**
@@ -403,13 +420,23 @@ class VoteSessionService {
   }
 
   async cancelSession(session) {
-    if (session.status === STATUS.COMPLETE) {
-      const err = new Error('Cannot cancel a completed session');
-      err.status = 400;
-      throw err;
-    }
-    await session.update({ status: STATUS.CANCELLED });
-    return session.reload();
+    // Under the write lock so a cancel racing an in-flight vote can
+    // never be resurrected by the vote's advance write (phase 4 §6).
+    return serializeSessionWrite(session.id, async () => {
+      const fresh = await this.models.VoteSession.findByPk(session.id);
+      if (!fresh) {
+        const err = new Error('Session not found');
+        err.status = 404;
+        throw err;
+      }
+      if (fresh.status === STATUS.COMPLETE) {
+        const err = new Error('Cannot cancel a completed session');
+        err.status = 400;
+        throw err;
+      }
+      await fresh.update({ status: STATUS.CANCELLED });
+      return fresh.reload();
+    });
   }
 
   async castVote(session, {

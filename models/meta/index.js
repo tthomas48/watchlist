@@ -44,6 +44,11 @@ function createMetaDb({ dataDir }) {
     dialect: 'sqlite',
     storage: path.join(dataDir, 'meta.sqlite'),
     logging: false,
+    pool: {
+      // Per-connection busy_timeout (phase 4): the meta DB overlaps
+      // vote-code writes and session activity.
+      afterCreate: require('../../api/tenants/manager').sqliteAfterCreate,
+    },
   });
   return { sequelize, models: buildMetaModels(sequelize) };
 }

@@ -143,14 +143,15 @@ function AccountSettings({ onClose, embedded }) {
 
   /**
    * Download the account's data export (phase 4): a zip of the tenant DB
-   * and this account's images. Fetched via XHR-style fetch so a 429 (one
-   * export per hour) surfaces as a message instead of navigating the
-   * tab to a JSON error body.
+   * and this account's images. Fetched as a blob so a 429 (one export
+   * per hour) surfaces as a message instead of navigating the tab to a
+   * JSON error body.
    */
   const handleExport = async () => {
+    let objectUrl = null;
     try {
       setExporting(true);
-      const res = await fetch('/api/export', { withCredentials: true });
+      const res = await fetch('/api/export');
       if (!res.ok) {
         let message = `Export failed (HTTP ${res.status})`;
         const json = await Api.parseJson(res).catch(() => null);
@@ -163,18 +164,22 @@ function AccountSettings({ onClose, embedded }) {
       const disposition = res.headers.get('Content-Disposition') || '';
       const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'watchlist-export.zip';
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
+      objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = url;
+      link.href = objectUrl;
       link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
     } catch (e) {
       sendMessage(e.message, 'error');
     } finally {
       setExporting(false);
+      if (objectUrl) {
+        // Revoke only after the browser has picked the download up —
+        // an immediate revoke can abort it in some browsers.
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+      }
     }
   };
 

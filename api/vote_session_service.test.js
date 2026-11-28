@@ -197,15 +197,18 @@ describe('participant secrets (phase 4 §6)', () => {
 
   it('joinSession stores only the sha256 of the minted token', async () => {
     const create = jest.fn().mockResolvedValue({ id: 'p1' });
+    const lobbySession = {
+      id: 's1',
+      status: 'lobby',
+      code: 'ABC123',
+      expires_at: new Date(Date.now() + 60_000),
+    };
     const service = new VoteSessionService({
       models: {
         VoteSession: {
-          findOne: jest.fn().mockResolvedValue({
-            id: 's1',
-            status: 'lobby',
-            code: 'ABC123',
-            expires_at: new Date(Date.now() + 60_000),
-          }),
+          findOne: jest.fn().mockResolvedValue(lobbySession),
+          // joinSession re-reads under the write lock (phase 4 §6).
+          findByPk: jest.fn().mockResolvedValue(lobbySession),
         },
         VoteParticipant: { create },
       },
@@ -223,6 +226,29 @@ describe('participant secrets (phase 4 §6)', () => {
 
   it('joinSession caps displayName at 64 characters', async () => {
     const create = jest.fn().mockResolvedValue({ id: 'p2' });
+    const lobbySession = {
+      id: 's1',
+      status: 'lobby',
+      code: 'ABC123',
+      expires_at: new Date(Date.now() + 60_000),
+    };
+    const service = new VoteSessionService({
+      models: {
+        VoteSession: {
+          findOne: jest.fn().mockResolvedValue(lobbySession),
+          findByPk: jest.fn().mockResolvedValue(lobbySession),
+        },
+        VoteParticipant: { create },
+      },
+    });
+
+    await service.joinSession('ABC123', 'x'.repeat(200));
+
+    expect(create.mock.calls[0][0].display_name).toHaveLength(64);
+  });
+
+  it('joinSession rejects when a concurrent start moved the session on', async () => {
+    const create = jest.fn();
     const service = new VoteSessionService({
       models: {
         VoteSession: {
@@ -232,14 +258,19 @@ describe('participant secrets (phase 4 §6)', () => {
             code: 'ABC123',
             expires_at: new Date(Date.now() + 60_000),
           }),
+          // The under-lock re-read sees the session a concurrent start
+          // already activated: the join must not slip a participant in.
+          findByPk: jest.fn().mockResolvedValue({ id: 's1', status: 'active' }),
         },
         VoteParticipant: { create },
       },
     });
 
-    await service.joinSession('ABC123', 'x'.repeat(200));
-
-    expect(create.mock.calls[0][0].display_name).toHaveLength(64);
+    await expect(service.joinSession('ABC123', 'Alice')).rejects.toMatchObject({
+      message: 'Session is no longer accepting participants',
+      status: 400,
+    });
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('resolveParticipant accepts a matching token and rejects everything else', async () => {
@@ -326,6 +357,40 @@ describe('participant secrets (phase 4 §6)', () => {
     })).rejects.toMatchObject({ status: 403 });
     expect(service.models.VoteSession.findByPk).not.toHaveBeenCalled();
     expect(service.models.VoteCast.findOrCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('cancelSession under the write lock (phase 4 §6)', () => {
+  it('re-reads status under the lock and refuses a completed session', async () => {
+    const update = jest.fn().mockResolvedValue();
+    const service = new VoteSessionService({
+      models: {
+        VoteSession: {
+          findByPk: jest.fn().mockResolvedValue({
+            id: 's1', status: 'complete', update,
+            reload: jest.fn(),
+          }),
+        },
+      },
+    });
+
+    await expect(service.cancelSession({ id: 's1', status: 'active' }))
+      .rejects.toMatchObject({ message: 'Cannot cancel a completed session', status: 400 });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('cancels through the locked re-read', async () => {
+    const update = jest.fn().mockResolvedValue();
+    const fresh = { id: 's1', status: 'active', update, reload: jest.fn().mockResolvedValue({ id: 's1', status: 'cancelled' }) };
+    const service = new VoteSessionService({
+      models: {
+        VoteSession: { findByPk: jest.fn().mockResolvedValue(fresh) },
+      },
+    });
+
+    const out = await service.cancelSession({ id: 's1', status: 'active' });
+    expect(update).toHaveBeenCalledWith({ status: 'cancelled' });
+    expect(out.status).toBe('cancelled');
   });
 });
 

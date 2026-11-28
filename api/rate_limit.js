@@ -118,12 +118,20 @@ const POLICIES = {
     max: 30,
     message: 'Too many vote actions from this address, slow down.',
   },
-  // Open vote-surface reads (session-state polls + posters). Clients
-  // poll every 5s (12/min per participant), so 60/min leaves headroom
-  // for votes and bursts without letting one IP hammer the code space.
+  // Open vote-surface session-state polls, keyed by IP. Reads are cheap
+  // DB lookups; the budget guards hammering, not parties: clients poll
+  // every 5s (12/min each) and a party shares one NAT IP, so 300/min
+  // ≈ 25 concurrent clients behind one address before tripping.
   VOTE_READ_IP: {
     windowMs: 60 * 1000,
-    max: 60,
+    max: 300,
+    message: 'Too many vote requests from this address, slow down.',
+  },
+  // Open vote-surface posters (fetched on each candidate change). Its
+  // own bucket so a burst of image loads cannot crowd out polling.
+  VOTE_IMG_IP: {
+    windowMs: 60 * 1000,
+    max: 120,
     message: 'Too many vote requests from this address, slow down.',
   },
   // Trakt-backed reads (search + episode checks): the app-level Trakt

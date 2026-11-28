@@ -28,6 +28,7 @@ function VoteMobile() {
   const [participant, setParticipant] = useState(() => loadParticipant(code));
   const [joinError, setJoinError] = useState(null);
   const [startError, setStartError] = useState(null);
+  const [voteError, setVoteError] = useState(null);
   const [round1VotedFor, setRound1VotedFor] = useState(null);
   const [round2Picked, setRound2Picked] = useState(false);
   const { participantId, participantToken } = participant;
@@ -86,6 +87,7 @@ function VoteMobile() {
 
   useEffect(() => {
     setRound1VotedFor(null);
+    setVoteError(null);
   }, [session?.currentCandidate?.id]);
 
   useEffect(() => {
@@ -99,6 +101,7 @@ function VoteMobile() {
   const submitVote = (payload) => {
     voteMutation.mutate(payload, {
       onSuccess: (_data, variables) => {
+        setVoteError(null);
         if (variables.vote === 'pick') {
           setRound2Picked(true);
         } else if (variables.watchableId != null) {
@@ -106,7 +109,14 @@ function VoteMobile() {
         }
         sessionQuery.refetch();
       },
-      onError: (e) => { resetIfParticipantError(e); },
+      onError: (e) => {
+        // A rejected participant secret (stale sessionStorage) falls back
+        // to the join form; everything else (rate limits, finished
+        // session) is surfaced instead of silently dropping the vote.
+        if (!resetIfParticipantError(e)) {
+          setVoteError(e.message);
+        }
+      },
     });
   };
 
@@ -237,6 +247,9 @@ function VoteMobile() {
         ) : (
           <Typography align="center" sx={{ mt: 2 }}>Vote submitted — waiting for others…</Typography>
         )}
+        {voteError && (
+          <Typography color="error" align="center" sx={{ mt: 1 }}>{voteError}</Typography>
+        )}
       </Container>
     );
   }
@@ -273,6 +286,9 @@ function VoteMobile() {
         </Stack>
         {myPickSubmitted && (
           <Typography align="center" sx={{ mt: 2 }}>Waiting for final results…</Typography>
+        )}
+        {voteError && (
+          <Typography color="error" align="center" sx={{ mt: 2 }}>{voteError}</Typography>
         )}
       </Container>
     );

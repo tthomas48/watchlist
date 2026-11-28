@@ -180,6 +180,33 @@ describe('admin routes (phase 4 §5)', () => {
     expect((await models.Account.findByPk(admin.id)).status).toBe('active');
   });
 
+  it('a mutual admin-disable race cannot leave the instance admin-less', async () => {
+    const otherAdmin = await models.Account.create({
+      email: 'other-admin@example.com', role: 'admin',
+    });
+
+    // Two admins racing each other's disable: a pre-check would pass on
+    // both sides, so the guard runs after the flip and reverts the
+    // request's own target when it would leave zero active admins.
+    await Promise.allSettled([
+      callRoute(
+        routes.post['/admin/accounts/:id/disable'],
+        accountReq(admin, { params: { id: String(otherAdmin.id) } }),
+        makeRes(),
+      ),
+      callRoute(
+        routes.post['/admin/accounts/:id/disable'],
+        accountReq(otherAdmin, { params: { id: String(admin.id) } }),
+        makeRes(),
+      ),
+    ]);
+
+    const activeAdmins = await models.Account.count({
+      where: { role: 'admin', status: 'active' },
+    });
+    expect(activeAdmins).toBeGreaterThanOrEqual(1);
+  });
+
   it('enable restores access', async () => {
     await callRoute(
       routes.post['/admin/accounts/:id/disable'],

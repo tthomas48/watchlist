@@ -9,17 +9,46 @@ const IDLE_EVICT_MS = 10 * 60 * 1000;
 const EVICT_SWEEP_MS = 60 * 1000;
 
 /**
- * Connection pragmas applied to every SQLite handle (meta at boot, each
- * tenant DB on open). WAL + busy_timeout (phase 4 §4/§6): readers never
- * block the writer, the externally scheduled episode sweep can overlap
- * the web process without SQLITE_BUSY, and the export route's
- * checkpoint-before-copy step is meaningful (without WAL there is
- * nothing to checkpoint into the main file).
+ * Pool hook applied to every pooled SQLite connection (web process and
+ * migrations). `busy_timeout` is per-connection state, so setting it
+ * once on one pooled connection (phase 4's first attempt) left the
+ * others at 0 — exactly where SQLITE_BUSY from the overlapping episode
+ * sweep would land.
+ * @param {object} connection sqlite3 Database instance
+ * @param {Function} done sequelize pool callback
+ */
+function sqliteAfterCreate(connection, done) {
+  connection.run('PRAGMA busy_timeout=5000', (err) => done(err, connection));
+}
+
+/**
+ * Shared Sequelize options for every SQLite handle the app opens (meta
+ * at boot, each tenant on open).
+ * @param {string} storage
+ * @returns {object}
+ */
+function sqliteSequelizeOptions(storage) {
+  return {
+    dialect: 'sqlite',
+    storage,
+    logging: false,
+    pool: {
+      afterCreate: sqliteAfterCreate,
+    },
+  };
+}
+
+/**
+ * Connection pragmas applied once per DB handle (meta at boot, each
+ * tenant DB on open). `journal_mode=WAL` is persistent in the DB file —
+ * readers never block the writer, the externally scheduled episode
+ * sweep can overlap the web process, and the export route's
+ * checkpoint step is meaningful. Per-connection `busy_timeout` rides
+ * the pool's afterCreate hook (see sqliteAfterCreate) instead.
  * @param {import('sequelize').Sequelize} sequelize
  */
 async function applyConnectionPragmas(sequelize) {
   await sequelize.query('PRAGMA journal_mode=WAL');
-  await sequelize.query('PRAGMA busy_timeout=5000');
 }
 
 /**
@@ -119,11 +148,7 @@ class TenantManager {
   async open(key) {
     const storage = this.tenantPath(key);
     fs.mkdirSync(path.dirname(storage), { recursive: true });
-    const sequelize = new Sequelize({
-      dialect: 'sqlite',
-      storage,
-      logging: false,
-    });
+    const sequelize = new Sequelize(sqliteSequelizeOptions(storage));
     await this.runPendingMigrations(sequelize);
     const models = buildTenantModels(sequelize);
     const handle = { sequelize, models };
@@ -225,4 +250,6 @@ module.exports = {
   tenantManager,
   runPendingMigrations,
   applyConnectionPragmas,
+  sqliteSequelizeOptions,
+  sqliteAfterCreate,
 };

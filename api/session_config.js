@@ -43,6 +43,9 @@ function buildSessionSettings({
     saveUninitialized: false,
     rolling: true,
     cookie: {
+      // 'auto' lets the cookie follow req.secure: secure behind the TLS
+      // proxy (trust proxy makes X-Forwarded-Proto count), plain over a
+      // direct http hop.
       secure: 'auto',
       // One-week rolling cookie. A phase-1 audit found maxAge sitting at
       // the top level of the settings object, where express-session
@@ -51,14 +54,52 @@ function buildSessionSettings({
     },
     store,
   };
-  if (env === 'production' || behindProxy) {
-    // Embedded contexts (e.g. a Home Assistant panel iframe) are
-    // third-party: modern browsers and Android WebView only carry the
-    // session cookie there when it is marked SameSite=None; Secure.
+  if (behindProxy) {
+    // Behind a reverse proxy (the documented hosted shape: TLS
+    // terminates at the proxy): SameSite=None keeps the session alive
+    // in embedded third-party contexts (Home Assistant panel iframe);
+    // pairing it with secure 'auto' yields the required Secure flag
+    // via X-Forwarded-Proto. NOTE: a proxy that forwards plain http
+    // yields None-without-Secure, which browsers drop — the boot log
+    // warns about that combination.
+    settings.cookie.sameSite = 'none';
+  } else if (env === 'production') {
+    // Legacy direct-exposure production shape: SameSite=None; Secure
+    // unconditionally, so the HA-panel iframe keeps working when the
+    // app itself terminates TLS. (Direct plain-http production was
+    // equally broken before phase 4 — browsers reject Secure cookies
+    // over http.)
     settings.cookie.secure = true;
     settings.cookie.sameSite = 'none';
   }
   return settings;
+}
+
+/**
+ * Boot-time sanity warnings for the proxy knob's two failure modes
+ * (phase 4 §6): forgetting TRUST_PROXY behind a proxy collapses every
+ * per-IP rate budget onto the proxy address, and setting it without TLS
+ * makes the SameSite=None cookie unsendable.
+ * @returns {string[]} warning lines (empty when the combination is sane)
+ */
+function proxyConfigWarnings({ behindProxy = isBehindProxy(), env = process.env.NODE_ENV } = {}) {
+  const warnings = [];
+  const appUrl = String(process.env.APP_URL || process.env.OAUTH_HOST || '');
+  if (behindProxy && appUrl && appUrl.startsWith('http://')) {
+    warnings.push(
+      'TRUST_PROXY is set but APP_URL is plain http:// — the SameSite=None session cookie '
+      + 'needs Secure, which browsers only accept over TLS. Terminate TLS at the proxy or '
+      + 'unset TRUST_PROXY.',
+    );
+  }
+  if (!behindProxy && env === 'production') {
+    warnings.push(
+      'NODE_ENV=production without TRUST_PROXY: if this instance sits behind a reverse '
+      + 'proxy, set TRUST_PROXY=1 — otherwise req.ip (and every per-IP rate limit keyed on '
+      + 'it) is the proxy address, shared by all users.',
+    );
+  }
+  return warnings;
 }
 
 /**
@@ -88,4 +129,5 @@ module.exports = {
   isBehindProxy,
   buildSessionSettings,
   buildCorsOptions,
+  proxyConfigWarnings,
 };

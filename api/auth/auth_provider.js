@@ -480,7 +480,12 @@ class AuthProvider {
         res.json({ ok: true, pendingEmail: email });
         return;
       }
-      await issueLink(req.account, 'email_change', email);
+      // Fire-and-forget on BOTH branches' terms: awaiting the token
+      // insert here would make the conflict path's instant reply a
+      // measurable oracle for "is this address registered".
+      issueLink(req.account, 'email_change', email).catch((e) => {
+        debug(`email-change link issue failed for account ${req.account.id}: ${e.message}`);
+      });
       res.json({ ok: true, pendingEmail: email });
     }));
 

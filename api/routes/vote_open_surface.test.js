@@ -315,8 +315,10 @@ describe('open vote surface (phase 4)', () => {
   it('rate limits open reads at the per-IP budget', async () => {
     const { session } = await seedSession();
     const fixedIp = '198.51.100.9';
+    // VOTE_READ_IP is 300/min — sized for a party sharing one NAT IP
+    // (5s polling across ~25 clients), not for a single user.
     let blocked;
-    for (let i = 0; i < 61; i += 1) {
+    for (let i = 0; i < 301; i += 1) {
       const res = makeRes();
       // eslint-disable-next-line no-await-in-loop
       await callRoute(routes.get['/vote-sessions/:code'], makeReq({
@@ -373,5 +375,27 @@ describe('open vote surface (phase 4)', () => {
     expect(finalists).toEqual([current]);
     expect(after.current_watchable_id).not.toBeNull();
     expect(after.current_watchable_id).not.toBe(current);
+  });
+
+  it('a cancel racing a vote can never be resurrected by the vote', async () => {
+    const { service, session } = await seedSession();
+    const joinRes = makeRes();
+    await callRoute(routes.post['/vote-sessions/:code/join'], makeReq({
+      params: { code: session.code },
+      body: { displayName: 'Racer' },
+    }), joinRes);
+    const { participantId, participantToken } = joinRes.body;
+    await service.startSession(await service.findByCode(session.code));
+
+    // Whatever the interleaving, the terminal state is cancelled: the
+    // vote either rejects on the under-lock re-read, or completes first
+    // — and the cancel still lands after it.
+    await Promise.allSettled([
+      service.castVote(session, { participantId, participantToken, vote: 'want' }),
+      service.cancelSession(session),
+    ]);
+
+    const after = await service.findByCode(session.code);
+    expect(after.status).toBe(STATUS.CANCELLED);
   });
 });

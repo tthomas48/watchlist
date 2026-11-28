@@ -23,6 +23,7 @@ const {
   isBehindProxy,
   buildSessionSettings,
   buildCorsOptions,
+  proxyConfigWarnings,
 } = require('./api/session_config');
 const AuthProvider = require('./api/auth/auth_provider');
 const Api = require('./api/api');
@@ -70,6 +71,12 @@ class Server {
     if (isBehindProxy()) {
       app.set('trust proxy', 1); // trust the first proxy hop
     }
+    // Misconfiguration early warnings (phase 4 §6): the proxy knob's
+    // two silent failure modes.
+    proxyConfigWarnings().forEach((line) => {
+      // eslint-disable-next-line no-console
+      console.warn(`[config] ${line}`);
+    });
 
     const sessionSettings = buildSessionSettings({
       secret: process.env.SESSION_SECRET,

@@ -92,13 +92,35 @@ function mountAdminRoutes(apiRouter, deps) {
         res.status(400).json({ message: 'you cannot disable your own account' });
         return;
       }
-      if (account.status !== 'disabled') {
-        await account.update({ status: 'disabled' });
+      // Conditional update: idempotent for already-disabled targets.
+      const [flipped] = await metaDb().models.Account.update(
+        { status: 'disabled' },
+        { where: { id: account.id, status: 'active' } },
+      );
+      if (flipped === 0) {
+        res.json(serializeAccount(account, null));
+        return;
+      }
+      // Post-condition: the instance must never end up with zero active
+      // admins (no re-enable path exists without one). Two admins racing
+      // each other's disable both pass a pre-check, so the check runs
+      // AFTER the flip and reverts this request's own target.
+      const activeAdmins = await metaDb().models.Account.count({
+        where: { role: 'admin', status: 'active' },
+      });
+      if (activeAdmins === 0) {
+        await metaDb().models.Account.update(
+          { status: 'active' },
+          { where: { id: account.id } },
+        );
+        res.status(400).json({ message: 'cannot disable the last active admin' });
+        return;
       }
       // Every authed request re-checks status, so existing sessions and
       // bearer tokens are dead immediately; open vote codes of a
       // disabled host stop resolving on the vote routes.
-      res.json(serializeAccount(account, null));
+      const updated = await metaDb().models.Account.findByPk(account.id);
+      res.json(serializeAccount(updated, null));
     }),
   );
 

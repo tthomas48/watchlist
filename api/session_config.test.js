@@ -4,6 +4,7 @@ const {
   isBehindProxy,
   buildSessionSettings,
   buildCorsOptions,
+  proxyConfigWarnings,
 } = require('./session_config');
 
 describe('isBehindProxy', () => {
@@ -39,19 +40,24 @@ describe('buildSessionSettings', () => {
     expect(settings.cookie.secure).toBe('auto');
   });
 
-  it('hardens cookies in production', () => {
+  it('keeps the legacy hard pair for direct-exposure production', () => {
     const settings = buildSessionSettings({
       secret: 's', store: {}, env: 'production', behindProxy: false,
     });
+    // SameSite=None; Secure unconditionally — the HA-panel iframe case
+    // when the app itself terminates TLS.
     expect(settings.cookie.secure).toBe(true);
     expect(settings.cookie.sameSite).toBe('none');
   });
 
-  it('hardens cookies behind an explicit proxy regardless of env', () => {
+  it('pairs SameSite=None with secure auto behind an explicit proxy', () => {
     const settings = buildSessionSettings({
       secret: 's', store: {}, env: 'development', behindProxy: true,
     });
-    expect(settings.cookie.secure).toBe(true);
+    // 'auto' + trust proxy follows X-Forwarded-Proto: Secure behind the
+    // TLS-terminating proxy (the documented shape), instead of forcing
+    // Secure over a plain-http hop where browsers drop the cookie.
+    expect(settings.cookie.secure).toBe('auto');
     expect(settings.cookie.sameSite).toBe('none');
   });
 
@@ -61,6 +67,44 @@ describe('buildSessionSettings', () => {
     });
     expect(settings.cookie.sameSite).toBeUndefined();
     expect(settings.cookie.secure).toBe('auto');
+  });
+});
+
+describe('proxyConfigWarnings', () => {
+  const savedAppUrl = process.env.APP_URL;
+  const savedOauthHost = process.env.OAUTH_HOST;
+
+  afterEach(() => {
+    if (savedAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = savedAppUrl;
+    if (savedOauthHost === undefined) delete process.env.OAUTH_HOST;
+    else process.env.OAUTH_HOST = savedOauthHost;
+  });
+
+  it('warns when TRUST_PROXY is set but APP_URL is plain http', () => {
+    process.env.APP_URL = 'http://watchlist.example.com';
+    const warnings = proxyConfigWarnings({ behindProxy: true, env: 'production' });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('TRUST_PROXY');
+  });
+
+  it('is quiet for the documented hosted shape', () => {
+    process.env.APP_URL = 'https://watchlist.example.com';
+    expect(proxyConfigWarnings({ behindProxy: true, env: 'production' })).toHaveLength(0);
+  });
+
+  it('warns in proxy-less production that per-IP budgets need the knob', () => {
+    delete process.env.APP_URL;
+    delete process.env.OAUTH_HOST;
+    const warnings = proxyConfigWarnings({ behindProxy: false, env: 'production' });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('TRUST_PROXY');
+  });
+
+  it('is quiet for plain local development', () => {
+    delete process.env.APP_URL;
+    delete process.env.OAUTH_HOST;
+    expect(proxyConfigWarnings({ behindProxy: false, env: 'development' })).toHaveLength(0);
   });
 });
 

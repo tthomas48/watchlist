@@ -172,6 +172,7 @@ afterAll(async () => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  jest.useRealTimers();
   [legacyPath(), `${legacyPath()}.bak`].forEach((file) => {
     if (fs.existsSync(file)) {
       fs.unlinkSync(file);
@@ -957,6 +958,10 @@ describe('POST /auth/account/email', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ ok: true, pendingEmail: 'pending@example.com' });
+    // The link is issued fire-and-forget (phase 4 enumeration-hardening:
+    // the conflict path must not be distinguishable by response
+    // latency), so flush the microtask queue before inspecting the DB.
+    await new Promise((resolve) => { setImmediate(resolve); });
     const row = await models.EmailToken.findOne({ where: { account_id: account.id } });
     expect(row.type).toBe('email_change');
     expect(row.payload).toBe('pending@example.com');
@@ -1061,8 +1066,15 @@ describe('sweepExpiredEmailTokens (phase 4 §3)', () => {
     expect(remaining[0].token_hash).toBe(sha256Hex('live-token'));
   });
 
-  it('runs lazily from issueLink without a timer', async () => {
+  it('issueLink triggers the gated sweep once the interval has elapsed', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-11-27T12:00:00Z'));
     const account = await models.Account.create({ email: 'lazy-sweep@example.com' });
+    // Prime the gate: a forced sweep now resets lastEmailTokenSweepAt
+    // to the (faked) current time.
+    await sweepExpiredEmailTokens({ force: true });
+    // A stale row created AFTER the gate was primed — the forced sweep
+    // above did not touch it.
     await models.EmailToken.create({
       account_id: account.id,
       token_hash: sha256Hex('stale-token'),
@@ -1070,18 +1082,23 @@ describe('sweepExpiredEmailTokens (phase 4 §3)', () => {
       expires_at: new Date(Date.now() - 60_000),
     });
 
-    // The lazy sweep is time-gated (once per 10 min); forcing it here
-    // simulates the gate having elapsed. issueLink's call site is the
-    // production trigger.
-    await sweepExpiredEmailTokens({ force: true });
+    // The gate is still closed: issueLink keeps the stale row.
     await issueLink(account, 'login');
+    expect(
+      await models.EmailToken.count({ where: { token_hash: sha256Hex('stale-token') } }),
+    ).toBe(1);
 
-    const remaining = await models.EmailToken.findAll({
-      where: { account_id: account.id },
-    });
-    // The stale row is gone; only the fresh link remains.
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0].token_hash).toBe(sha256Hex(tokenFromMail()));
+    // Once the interval elapses, the next issueLink sweeps it lazily —
+    // no timer, just the hot path doing its own housekeeping.
+    jest.setSystemTime(new Date('2026-11-27T12:20:00Z'));
+    await issueLink(account, 'login');
+    expect(
+      await models.EmailToken.count({ where: { token_hash: sha256Hex('stale-token') } }),
+    ).toBe(0);
+    // The freshly issued link is untouched by the sweep.
+    expect(
+      await models.EmailToken.count({ where: { token_hash: sha256Hex(tokenFromMail()) } }),
+    ).toBe(1);
   });
 });
 

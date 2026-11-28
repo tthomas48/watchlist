@@ -226,6 +226,7 @@ class Api {
     // instances per surface — each route gets its own 30/min.
     const traktSearchLimiter = perAccountLimiter('TRAKT_READS_ACCOUNT');
     const episodeCheckLimiter = perAccountLimiter('TRAKT_READS_ACCOUNT');
+    const traktPosterLimiter = perAccountLimiter('TRAKT_READS_ACCOUNT');
 
     apiRouter.get('/logout', (req, res) => {
       // Clears the native accountId session identity.
@@ -741,68 +742,77 @@ class Api {
     // People img must register before /img/:watchable_id
     mountPeopleRoutes(apiRouter, { authProvider: this.authProvider });
 
-    apiRouter.get('/img/trakt/:media_type/:trakt_id', this.authProvider.requireLogin, async (req, res) => {
-      const traktPath = traktPosterDiskPath(req.params.media_type, req.params.trakt_id);
-      try {
-        if (!traktPath) {
-          await pipeline(fs.createReadStream(defaultPosterImagePath), res);
-          return;
-        }
-        if (fs.existsSync(traktPath) && !localPosterIsDefaultPlaceholder(traktPath)) {
-          await pipeline(fs.createReadStream(traktPath), res);
-          return;
-        }
-
-        const idNum = Number(parseTraktIdParam(req.params.trakt_id));
-        const type = normalizeTraktPosterMediaType(req.params.media_type);
-
-        const minimal = {
-          type,
-          [type]: { ids: { trakt: idNum } },
-        };
-
-        let posterUrl = await posterHelper.posterUrlForCandidate(this.traktClient, minimal);
-        if (!posterUrl) {
-          const sresInner = await this.traktClient.searchByTraktId(type, idNum);
-          if (sresInner.length > 0) {
-            // Copy, never mutate: the app client coalesces concurrent
-            // fetches, so the returned object may be shared.
-            const { ids } = sresInner[0][type];
-            const images = await this.traktClient.getImages({ ...ids, type });
-            posterUrl = posterHelper.normalizePosterValue(images?.poster);
-          }
-        }
-
-        if (posterUrl) {
-          const response = await axios({
-            method: 'get',
-            url: posterUrl,
-            responseType: 'stream',
-          });
-          const traktDir = path.dirname(traktPath);
-          if (!fs.existsSync(traktDir)) {
-            fs.mkdirSync(traktDir, { recursive: true });
-          }
-          await pipeline(response.data, fs.createWriteStream(traktPath));
-          await pipeline(fs.createReadStream(traktPath), res);
-          return;
-        }
-
-        await pipeline(fs.createReadStream(defaultPosterImagePath), res);
-      } catch (e) {
-        Sentry.captureException(e);
+    // Trakt-backed poster backfill: an uncached attacker-chosen trakt_id
+    // hits the shared app-level key, so this surface carries the same
+    // per-account Trakt sub-budget as search and episode checks (phase
+    // 4 §1 — the 600/min API budget alone would not protect the key).
+    apiRouter.get(
+      '/img/trakt/:media_type/:trakt_id',
+      this.authProvider.requireLogin,
+      traktPosterLimiter,
+      async (req, res) => {
+        const traktPath = traktPosterDiskPath(req.params.media_type, req.params.trakt_id);
         try {
-          if (!res.headersSent) {
+          if (!traktPath) {
             await pipeline(fs.createReadStream(defaultPosterImagePath), res);
+            return;
           }
-        } catch (e2) {
-          debug(e2);
-          if (!res.headersSent) {
-            res.status(500).end();
+          if (fs.existsSync(traktPath) && !localPosterIsDefaultPlaceholder(traktPath)) {
+            await pipeline(fs.createReadStream(traktPath), res);
+            return;
+          }
+
+          const idNum = Number(parseTraktIdParam(req.params.trakt_id));
+          const type = normalizeTraktPosterMediaType(req.params.media_type);
+
+          const minimal = {
+            type,
+            [type]: { ids: { trakt: idNum } },
+          };
+
+          let posterUrl = await posterHelper.posterUrlForCandidate(this.traktClient, minimal);
+          if (!posterUrl) {
+            const sresInner = await this.traktClient.searchByTraktId(type, idNum);
+            if (sresInner.length > 0) {
+              // Copy, never mutate: the app client coalesces concurrent
+              // fetches, so the returned object may be shared.
+              const { ids } = sresInner[0][type];
+              const images = await this.traktClient.getImages({ ...ids, type });
+              posterUrl = posterHelper.normalizePosterValue(images?.poster);
+            }
+          }
+
+          if (posterUrl) {
+            const response = await axios({
+              method: 'get',
+              url: posterUrl,
+              responseType: 'stream',
+            });
+            const traktDir = path.dirname(traktPath);
+            if (!fs.existsSync(traktDir)) {
+              fs.mkdirSync(traktDir, { recursive: true });
+            }
+            await pipeline(response.data, fs.createWriteStream(traktPath));
+            await pipeline(fs.createReadStream(traktPath), res);
+            return;
+          }
+
+          await pipeline(fs.createReadStream(defaultPosterImagePath), res);
+        } catch (e) {
+          Sentry.captureException(e);
+          try {
+            if (!res.headersSent) {
+              await pipeline(fs.createReadStream(defaultPosterImagePath), res);
+            }
+          } catch (e2) {
+            debug(e2);
+            if (!res.headersSent) {
+              res.status(500).end();
+            }
           }
         }
-      }
-    });
+      },
+    );
 
     apiRouter.get('/img/:watchable_id', this.authProvider.requireLogin, async (req, res) => {
       // Numeric-only: the id becomes a filesystem path segment, so it must

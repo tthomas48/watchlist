@@ -48,9 +48,11 @@ function mountVoteSessionRoutes(apiRouter, deps) {
   } = deps;
   const requireAuth = createRequireAuth(authProvider);
 
-  // Open vote surface (phase 4 §1): mutations are tight; reads carry the
-  // 5s polling cadence of the host/phone clients with headroom.
+  // Open vote surface (phase 4 §1): mutations are tight; session reads
+  // carry the 5s polling cadence of the host/phone clients (a party
+  // shares one NAT IP), posters get their own bucket.
   const voteReadLimiter = perIpLimiter('VOTE_READ_IP');
+  const voteImgLimiter = perIpLimiter('VOTE_IMG_IP');
   const voteMutateLimiter = perIpLimiter('VOTE_MUTATE_IP');
 
   const getService = async (req) => {
@@ -162,7 +164,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
 
   apiRouter.get(
     '/vote-sessions/:code/img/:watchableId',
-    voteReadLimiter,
+    voteImgLimiter,
     asyncHandler(async (req, res) => {
       const resolved = await getService(req);
       if (!resolved) {
