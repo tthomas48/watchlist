@@ -9,6 +9,20 @@ const IDLE_EVICT_MS = 10 * 60 * 1000;
 const EVICT_SWEEP_MS = 60 * 1000;
 
 /**
+ * Connection pragmas applied to every SQLite handle (meta at boot, each
+ * tenant DB on open). WAL + busy_timeout (phase 4 §4/§6): readers never
+ * block the writer, the externally scheduled episode sweep can overlap
+ * the web process without SQLITE_BUSY, and the export route's
+ * checkpoint-before-copy step is meaningful (without WAL there is
+ * nothing to checkpoint into the main file).
+ * @param {import('sequelize').Sequelize} sequelize
+ */
+async function applyConnectionPragmas(sequelize) {
+  await sequelize.query('PRAGMA journal_mode=WAL');
+  await sequelize.query('PRAGMA busy_timeout=5000');
+}
+
+/**
  * Execute any not-yet-applied migration files from a migrations directory
  * against a Sequelize instance (umzug, tracked in that DB's own
  * migrations-tracking table). Used for per-tenant domain DBs and at boot for
@@ -17,6 +31,7 @@ const EVICT_SWEEP_MS = 60 * 1000;
  * @param {string} migrationsDir
  */
 async function runPendingMigrations(sequelize, migrationsDir) {
+  await applyConnectionPragmas(sequelize);
   const umzug = new Umzug({
     migrations: {
       glob: ['*.js', { cwd: migrationsDir }],
@@ -209,4 +224,5 @@ module.exports = {
   configureTenantManager,
   tenantManager,
   runPendingMigrations,
+  applyConnectionPragmas,
 };

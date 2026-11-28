@@ -461,6 +461,7 @@ describe('mountListRoutes', () => {
     expect(routes.delete['/lists/:id']).toHaveLength(2);
     expect(routes.get['/lists/:id/items']).toHaveLength(2);
     expect(routes.post['/lists/:id/items']).toHaveLength(2);
-    expect(routes.post['/lists/:id/check-episodes']).toHaveLength(2);
+    // check-episodes carries the phase-4 Trakt-read sub-budget too.
+    expect(routes.post['/lists/:id/check-episodes']).toHaveLength(3);
   });
 });

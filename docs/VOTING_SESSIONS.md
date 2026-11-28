@@ -8,7 +8,7 @@ Jackbox-style voting for a Trakt playlist. Phones join via URL; the host (web or
 |--------|------|
 | Host (web) | session cookie (email-link / passkey login) |
 | Android host | `Authorization: Bearer <wl_ API token>` |
-| Phone voters | **None** — session `code` in the URL is the only gate |
+| Phone voters | **None** to join — the session `code` in the URL is the gate. Start/vote additionally require the per-participant secret minted at join (`participantToken`) |
 
 ## Create session
 
@@ -60,7 +60,7 @@ Android (and the web host) should generate a QR code locally from `joinUrl`.
 
 **Auth:** none
 
-Returns lobby, active, final, and complete state. Poll every ~1s during play.
+Returns lobby, active, final, and complete state. Poll every ~5s during play — the open vote routes are rate-limited per IP (60/min reads, 30/min join/start/vote), so 1s polling would trip the read budget.
 
 ```json
 {
@@ -91,9 +91,9 @@ Returns lobby, active, final, and complete state. Poll every ~1s during play.
 
 **Body:** `{ "displayName": "Alice" }`
 
-**Response:** `{ "participantId": "uuid", "session": { ... } }`
+**Response:** `{ "participantId": "uuid", "participantToken": "64-hex", "session": { ... } }`
 
-Store `participantId` in `sessionStorage` and send it on every vote.
+Store **both** values in `sessionStorage` (keyed by `code`) and send them on every start/vote call. The token is the participant's secret — it proves this phone is that participant, so a code holder cannot vote as someone else (only its sha256 is stored server-side). A stale or rejected token means joining again, which re-mints both values.
 
 ## Start (phones)
 
@@ -101,7 +101,7 @@ Store `participantId` in `sessionStorage` and send it on every vote.
 
 **Auth:** none
 
-**Body:** `{ "participantId": "uuid" }`
+**Body:** `{ "participantId": "uuid", "participantToken": "64-hex" }`
 
 Any joined participant may start the session when at least one player has joined. The host display (`/vote-host/:code`) is read-only during lobby.
 
@@ -113,6 +113,7 @@ Any joined participant may start the session when at least one player has joined
 ```json
 {
   "participantId": "uuid",
+  "participantToken": "64-hex",
   "vote": "want",
   "watchableId": 42
 }
@@ -120,6 +121,7 @@ Any joined participant may start the session when at least one player has joined
 
 - Round 1: `vote` is `want` or `reject` ( `watchableId` optional; server uses current candidate)
 - Round 2: `vote` is `pick`, `watchableId` must be one of the three finalists
+- A wrong or missing `participantToken` is **403**
 
 ## Cancel (host)
 
@@ -144,7 +146,7 @@ Summary:
 1. Trakt OAuth → `access_token`
 2. `GET /api/lists` → pick list (`ids.trakt`, `user.username`)
 3. **Start Voting** → `POST /api/vote-sessions` with Bearer → `code`, `joinUrl`
-4. Render QR from `joinUrl` on TV; poll `GET /api/vote-sessions/:code` every ~1s
+4. Render QR from `joinUrl` on TV; poll `GET /api/vote-sessions/:code` every ~5s (per-IP rate limits: 60/min reads)
 5. **Lobby:** show `participants` count/names; phones call `POST .../join` and `POST .../start` (TV does not start)
 6. **Round 1 / final:** display `currentCandidate` or `finalists` and `voteProgress` from poll
 7. **Complete:** show `winner`; user taps Play → `POST /api/vote-sessions/:code/play-winner` (Bearer)

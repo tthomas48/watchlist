@@ -80,8 +80,61 @@ async function sendLoginLinkEmail(account, linkUrl) {
   });
 }
 
+/**
+ * Hosted hardening (phase 4 §3): every email-link login notifies the
+ * account's address — the best early warning that a mailbox has been
+ * compromised. Only sent when SMTP is configured: on a local
+ * console-only install it would just spam the server log (the link
+ * itself already prints there).
+ * @param {{ email?: string|null }} account
+ */
+async function sendLoginNotificationEmail(account) {
+  if (!process.env.SMTP_HOST) {
+    debug(`SMTP unset — skipping sign-in notification (to=${account.email})`);
+    return { delivered: false, skipped: true };
+  }
+  return sendMail({
+    to: String(account.email),
+    subject: 'New sign-in to your Watchlist account',
+    text: [
+      'A new sign-in link was just used to access your Watchlist account.',
+      '',
+      'If this was you, no action is needed.',
+      'If this was not you, someone may have access to your mailbox:',
+      'secure the mailbox, then sign in with a fresh link and review your account.',
+    ].join('\n'),
+  });
+}
+
+/**
+ * Notice to the OLD address after an email change completes (phase 4
+ * §3): the previous address keeps hearing from the account so a
+ * hijacked change cannot silently take over the recovery root. Skipped
+ * when SMTP is unset, like the sign-in notification.
+ * @param {string} oldEmail
+ */
+async function sendEmailChangeNoticeEmail(oldEmail) {
+  if (!process.env.SMTP_HOST) {
+    debug(`SMTP unset — skipping email-change notice (to=${oldEmail})`);
+    return { delivered: false, skipped: true };
+  }
+  return sendMail({
+    to: String(oldEmail),
+    subject: 'Your Watchlist email address was changed',
+    text: [
+      'The email address on your Watchlist account was just changed.',
+      '',
+      'If you requested this change, no action is needed.',
+      'If you did not, someone may have access to your account:',
+      'sign in via a link sent to your mailbox and change the address back.',
+    ].join('\n'),
+  });
+}
+
 module.exports = {
   appUrl,
   sendMail,
   sendLoginLinkEmail,
+  sendLoginNotificationEmail,
+  sendEmailChangeNoticeEmail,
 };

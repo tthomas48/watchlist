@@ -114,6 +114,21 @@ async function runEpisodeSweep() {
 }
 
 /**
+ * Cron/compose alerting rule: per-list and per-show failures are counted
+ * (never fatal — one broken tenant does not fail a sweep), but a sweep
+ * where work existed and NOTHING succeeded is a failure exit so the
+ * scheduler alerts on a dead Trakt or a broken app token.
+ * @param {{lists: number, checked: number, failures: number}} summary
+ * @returns {number} process exit code
+ */
+function sweepExitCode(summary) {
+  if (summary && summary.lists > 0 && summary.checked === 0 && summary.failures > 0) {
+    return 1;
+  }
+  return 0;
+}
+
+/**
  * One-shot sweep process: boot the control plane (creating it only when the
  * caller does not inject an existing handle — the CLI owns its process, the
  * web tests inject their fixture), run the sweep, close what we created.
@@ -143,10 +158,9 @@ async function runSweepProcess({ dataDir, meta = null } = {}) {
       debug('app trakt token not configured — sweeping with client_id only');
     }
 
-    const summary = await runEpisodeSweep();
-    await tenantManager().closeAll();
-    return summary;
+    return await runEpisodeSweep();
   } finally {
+    await tenantManager().closeAll().catch((e) => debug(`tenant close failed: ${e.message}`));
     if (createdMeta) {
       await handle.sequelize.close().catch(() => {});
     }
@@ -156,4 +170,5 @@ async function runSweepProcess({ dataDir, meta = null } = {}) {
 module.exports = {
   runEpisodeSweep,
   runSweepProcess,
+  sweepExitCode,
 };

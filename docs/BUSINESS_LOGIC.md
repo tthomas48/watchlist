@@ -38,8 +38,10 @@ Related: [VOTING_SESSIONS.md](./VOTING_SESSIONS.md), [ANDROID_VOTING_HOST.md](./
 
 ## Open join model
 
-- No login for voters; `code` in `/vote/:code` is the secret.
-- `participantId` dedupes votes only; it is not authenticated.
+- No login for voters; `code` in `/vote/:code` is the secret to join.
+- `participantId` dedupes votes; authenticity comes from the
+  per-participant `participantToken` minted at join (phase 4): start/vote
+  require it, so a code holder cannot vote as another participant.
 - Session start is participant-initiated from phones; the host display is read-only during lobby.
 
 ## Edge cases

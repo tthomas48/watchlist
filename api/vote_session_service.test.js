@@ -6,11 +6,14 @@ const {
   pickPluralityWinner,
   pickRandomId,
   generateSessionCode,
+  generateParticipantToken,
+  serializeSessionWrite,
   VoteSessionService,
   serializeWatchable,
   sessionAllowsWatchable,
   visibleWatchablesWhere,
 } = require('./vote_session_service');
+const { sha256Hex } = require('./auth/account_tokens');
 
 describe('vote_session_service helpers', () => {
   it('generateSessionCode produces requested length', () => {
@@ -154,6 +157,175 @@ describe('visibleWatchablesWhere', () => {
     const base = visibleWatchablesWhere(123);
     const filtered = visibleWatchablesWhere(123, { mood: 'comfort' });
     expect(filtered[Op.and].length).toBeGreaterThan(base[Op.and].length);
+  });
+});
+
+describe('serializeSessionWrite (phase 4 §6)', () => {
+  it('runs queued writers one at a time, in arrival order', async () => {
+    const events = [];
+    let running = 0;
+    let peak = 0;
+    const writer = (name) => serializeSessionWrite('lock-order-test', async () => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => { setImmediate(resolve); });
+      events.push(name);
+      running -= 1;
+      return name;
+    });
+
+    const results = await Promise.all([writer('a'), writer('b'), writer('c')]);
+    expect(results).toEqual(['a', 'b', 'c']);
+    expect(events).toEqual(['a', 'b', 'c']);
+    expect(peak).toBe(1);
+  });
+
+  it('keeps the queue usable after a rejected writer', async () => {
+    const boom = serializeSessionWrite('lock-reject-test', async () => {
+      throw new Error('boom');
+    });
+    await expect(boom).rejects.toThrow('boom');
+    const ok = await serializeSessionWrite('lock-reject-test', async () => 'fine');
+    expect(ok).toBe('fine');
+  });
+});
+
+describe('participant secrets (phase 4 §6)', () => {
+  it('generateParticipantToken returns 64 hex chars', () => {
+    expect(generateParticipantToken()).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('joinSession stores only the sha256 of the minted token', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'p1' });
+    const service = new VoteSessionService({
+      models: {
+        VoteSession: {
+          findOne: jest.fn().mockResolvedValue({
+            id: 's1',
+            status: 'lobby',
+            code: 'ABC123',
+            expires_at: new Date(Date.now() + 60_000),
+          }),
+        },
+        VoteParticipant: { create },
+      },
+    });
+
+    const out = await service.joinSession('ABC123', 'Alice');
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      display_name: 'Alice',
+      token_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    }));
+    expect(out.participantToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(sha256Hex(out.participantToken)).toBe(create.mock.calls[0][0].token_hash);
+  });
+
+  it('joinSession caps displayName at 64 characters', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'p2' });
+    const service = new VoteSessionService({
+      models: {
+        VoteSession: {
+          findOne: jest.fn().mockResolvedValue({
+            id: 's1',
+            status: 'lobby',
+            code: 'ABC123',
+            expires_at: new Date(Date.now() + 60_000),
+          }),
+        },
+        VoteParticipant: { create },
+      },
+    });
+
+    await service.joinSession('ABC123', 'x'.repeat(200));
+
+    expect(create.mock.calls[0][0].display_name).toHaveLength(64);
+  });
+
+  it('resolveParticipant accepts a matching token and rejects everything else', async () => {
+    const session = { id: 's1' };
+    const service = new VoteSessionService({
+      models: {
+        VoteParticipant: {
+          findOne: jest.fn()
+            .mockResolvedValueOnce({ id: 'p1', token_hash: sha256Hex('secret') })
+            .mockResolvedValueOnce({ id: 'p1', token_hash: sha256Hex('secret') })
+            // A participant row from before the migration (no stored
+            // hash) must never validate.
+            .mockResolvedValueOnce({ id: 'p1', token_hash: null })
+            .mockResolvedValueOnce(null),
+        },
+      },
+    });
+
+    await expect(service.resolveParticipant(session, 'p1', 'secret'))
+      .resolves.toMatchObject({ id: 'p1' });
+    await expect(service.resolveParticipant(session, 'p1', 'forged'))
+      .rejects.toMatchObject({ status: 403 });
+    await expect(service.resolveParticipant(session, 'p1', 'secret'))
+      .rejects.toMatchObject({ status: 403 });
+    await expect(service.resolveParticipant(session, 'p1', 'secret'))
+      .rejects.toMatchObject({ status: 403 });
+  });
+
+  it('castVote validates the secret before any write and votes on the fresh current item', async () => {
+    const participant = { id: 'p1', token_hash: sha256Hex('secret') };
+    // The caller's instance is STALE (current 7); the DB has already
+    // advanced to 9. The under-lock re-read is the phase 4 §6 fix.
+    const staleSession = { id: 's1', status: 'active', phase: 'round1', current_watchable_id: 7 };
+    const freshSession = {
+      id: 's1',
+      status: 'active',
+      phase: 'round1',
+      current_watchable_id: 9,
+      finalist_ids: [],
+      excluded_ids: [],
+      pool_ids: [7, 9],
+      winner_watchable_id: null,
+      update: jest.fn().mockResolvedValue(),
+      reload: jest.fn().mockResolvedValue({ id: 's1', status: 'active' }),
+    };
+    const findOrCreate = jest.fn().mockResolvedValue([{}, true]);
+    const service = new VoteSessionService({
+      models: {
+        VoteParticipant: {
+          findOne: jest.fn().mockResolvedValue(participant),
+          findAll: jest.fn().mockResolvedValue([]),
+        },
+        VoteSession: { findByPk: jest.fn().mockResolvedValue(freshSession) },
+        VoteCast: {
+          findOrCreate,
+          findAll: jest.fn().mockResolvedValue([]),
+        },
+      },
+    });
+
+    await service.castVote(staleSession, {
+      participantId: 'p1', participantToken: 'secret', vote: 'want',
+    });
+
+    expect(findOrCreate).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ watchable_id: 9 }),
+    }));
+  });
+
+  it('castVote rejects a forged token with 403 before touching the DB write path', async () => {
+    const service = new VoteSessionService({
+      models: {
+        VoteParticipant: {
+          findOne: jest.fn().mockResolvedValue({ id: 'p1', token_hash: sha256Hex('real') }),
+        },
+        VoteSession: { findByPk: jest.fn() },
+        VoteCast: { findOrCreate: jest.fn() },
+      },
+    });
+    const session = { id: 's1', status: 'active', phase: 'round1', current_watchable_id: 7 };
+
+    await expect(service.castVote(session, {
+      participantId: 'p1', participantToken: 'forged', vote: 'want',
+    })).rejects.toMatchObject({ status: 403 });
+    expect(service.models.VoteSession.findByPk).not.toHaveBeenCalled();
+    expect(service.models.VoteCast.findOrCreate).not.toHaveBeenCalled();
   });
 });
 

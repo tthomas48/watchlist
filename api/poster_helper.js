@@ -1,5 +1,5 @@
-const { getTraktId } = require('./helpers');
 const debug = require('debug')('watchlist:api:poster');
+const { getTraktId } = require('./helpers');
 
 /**
  * Best-effort poster URL from Trakt search/list item with extended: full.
@@ -111,12 +111,10 @@ async function posterUrlForCandidate(traktClient, item) {
 
   try {
     debug('poster lookup requesting search.id extended=full type=%s traktId=%s', type, id);
-    const items = await traktClient.traktClient.search.id({
-      id_type: 'trakt',
-      id: idNum,
-      type,
-      extended: 'full',
-    });
+    // Through the caller's client method (the app-level client in phase 3)
+    // so this fallback is meta-cached and budgeted like every other call,
+    // never a raw lib call.
+    const items = await traktClient.searchByTraktId(type, idNum);
     const entity = items?.[0]?.[type];
     const images = entity?.images;
     debug(

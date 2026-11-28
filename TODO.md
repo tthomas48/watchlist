@@ -29,6 +29,11 @@ Later
 * Add more info on how to setup trakt.tv for auth
 * Investigate if the adb code can be moved into the browser. 
     * There's no reason a server instance couldn't be shared between multiple unrelated user accounts.
+* Security: helmet ships with CSP disabled — MUI/Emotion injects inline
+  <style> elements at runtime, which a default CSP blocks. Turn a real
+  nonce/hash-based CSP on (needs plumbing through the Vite build and
+  index.html; revisit helmet's frameguard at the same time — it is off
+  so Home Assistant panel embedding keeps working).
 
 
   Scrobbling:

@@ -22,6 +22,7 @@ const {
   configureEpisodeCheckService,
   checkListEpisodes,
 } = require('../episode_check_service');
+const { perAccountLimiter } = require('../rate_limit');
 
 // Vote sessions on a deleted list are cancelled (never destroyed: history
 // stays intact), matching cancelSession semantics.
@@ -292,12 +293,20 @@ function mountListRoutes(apiRouter, deps) {
     res.status(201).json(watchableToBrowseJson(withPeople));
   }));
 
-  apiRouter.post('/lists/:id/check-episodes', requireAuth, jsonError(async (req, res) => {
-    const id = listIdParam(req);
-    await findListOrFail(req.models, id);
-    const out = await checkListEpisodes(req.models, id);
-    res.json(out);
-  }));
+  // Trakt-backed read (phase 4 §1): per-account sub-budget so one user
+  // cannot drain the shared app-level Trakt key with manual presses (the
+  // daily sweep is the intended bulk path).
+  apiRouter.post(
+    '/lists/:id/check-episodes',
+    requireAuth,
+    perAccountLimiter('TRAKT_READS_ACCOUNT'),
+    jsonError(async (req, res) => {
+      const id = listIdParam(req);
+      await findListOrFail(req.models, id);
+      const out = await checkListEpisodes(req.models, id);
+      res.json(out);
+    }),
+  );
 
   return apiRouter;
 }

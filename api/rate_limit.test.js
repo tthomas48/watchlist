@@ -1,5 +1,11 @@
 // global test, expect, describe, it, jest, afterEach
-const { createRateLimiter } = require('./rate_limit');
+const {
+  createRateLimiter,
+  POLICIES,
+  perIpLimiter,
+  perAccountLimiter,
+  keyedLimiter,
+} = require('./rate_limit');
 
 afterEach(() => {
   jest.useRealTimers();
@@ -78,5 +84,68 @@ describe('createRateLimiter', () => {
     expect(invoke(limiter, { ip: 'a' }).next).toHaveBeenCalledTimes(1);
     expect(invoke(limiter, { ip: 'a' }).res.statusCode).toBe(429);
     expect(invoke(limiter, { ip: 'b' }).next).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('named policy factories (phase 4 §1)', () => {
+  it('perIpLimiter uses the policy budget and message', () => {
+    const limiter = perIpLimiter('VOTE_MUTATE_IP');
+    const policy = POLICIES.VOTE_MUTATE_IP;
+    let last;
+    for (let i = 0; i < policy.max + 1; i += 1) {
+      last = invoke(limiter, { ip: '9.8.7.6' });
+    }
+    expect(last.next).not.toHaveBeenCalled();
+    expect(last.res.statusCode).toBe(429);
+    expect(last.res.body).toEqual({ message: policy.message });
+  });
+
+  it('perAccountLimiter buckets by account, not by IP', () => {
+    const limiter = perAccountLimiter('TRAKT_READS_ACCOUNT');
+    const policy = POLICIES.TRAKT_READS_ACCOUNT;
+    const reqFor = (accountId) => ({ ip: `10.0.${accountId}.1`, account: { id: accountId } });
+
+    // The whole budget from one IP is fine…
+    let blocked;
+    for (let i = 0; i < policy.max + 1; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      blocked = invoke(limiter, reqFor(1));
+    }
+    expect(blocked.res.statusCode).toBe(429);
+    // …and a different account on that same IP is untouched.
+    expect(invoke(limiter, reqFor(2)).next).toHaveBeenCalledTimes(1);
+  });
+
+  it('perAccountLimiter falls back to IP before requireLogin attaches an account', () => {
+    const limiter = perAccountLimiter('EXPORT_ACCOUNT');
+    expect(invoke(limiter, { ip: '4.4.4.4' }).next).toHaveBeenCalledTimes(1);
+    expect(invoke(limiter, { ip: '4.4.4.4' }).res.statusCode).toBe(429);
+    expect(invoke(limiter, { ip: '5.5.5.5' }).next).toHaveBeenCalledTimes(1);
+  });
+
+  it('keyedLimiter takes a custom bucket key (per-email links)', () => {
+    const limiter = keyedLimiter('LINK_EMAIL', (req) => req.body?.email || 'none');
+    const policy = POLICIES.LINK_EMAIL;
+    let blocked;
+    for (let i = 0; i < policy.max + 1; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      blocked = invoke(limiter, { ip: 'different-each-time', body: { email: 'same@example.com' } });
+    }
+    expect(blocked.res.statusCode).toBe(429);
+    expect(invoke(limiter, { ip: 'x', body: { email: 'other@example.com' } }).next)
+      .toHaveBeenCalledTimes(1);
+  });
+
+  it('export policy allows one hit per hour and reports a long Retry-After', () => {
+    const policy = POLICIES.EXPORT_ACCOUNT;
+    expect(policy.max).toBe(1);
+    expect(policy.windowMs).toBe(60 * 60 * 1000);
+    const limiter = perAccountLimiter('EXPORT_ACCOUNT');
+    const req = { ip: '7.7.7.7', account: { id: 3 } };
+    expect(invoke(limiter, req).next).toHaveBeenCalledTimes(1);
+    const blocked = invoke(limiter, req);
+    expect(blocked.res.statusCode).toBe(429);
+    expect(Number(blocked.res.headers['Retry-After'])).toBeLessThanOrEqual(3600);
+    expect(Number(blocked.res.headers['Retry-After'])).toBeGreaterThanOrEqual(1);
   });
 });

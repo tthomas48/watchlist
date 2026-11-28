@@ -4,6 +4,8 @@ const {
   createTokenBucket,
   canonicalJson,
   isTraktUnauthorized,
+  isDefinitiveGrantRejection,
+  unavailableTraktAppClient,
   isTraktAppConfigured,
   readAppTokenConfig,
   persistAppToken,
@@ -84,6 +86,42 @@ describe('isTraktUnauthorized', () => {
     expect(isTraktUnauthorized(other)).toBe(false);
     expect(isTraktUnauthorized(new Error('nope'))).toBe(false);
     expect(isTraktUnauthorized(null)).toBe(false);
+  });
+});
+
+describe('isDefinitiveGrantRejection', () => {
+  it('treats token-endpoint 400s and www-authenticate errors as definitive', () => {
+    const invalidGrant = new Error('{"error":"invalid_grant"}');
+    invalidGrant.response = { statusCode: 400 };
+    expect(isDefinitiveGrantRejection(invalidGrant)).toBe(true);
+    // The lib rethrows token-endpoint 401s as a plain Error built from the
+    // www-authenticate header.
+    expect(isDefinitiveGrantRejection(new Error('Bearer error="invalid_client"'))).toBe(true);
+  });
+
+  it('treats outages and plain network faults as transient', () => {
+    const throttled = new Error('Too Many Requests');
+    throttled.response = { statusCode: 429 };
+    expect(isDefinitiveGrantRejection(throttled)).toBe(false);
+    const down = new Error('Service Unavailable');
+    down.response = { statusCode: 503 };
+    expect(isDefinitiveGrantRejection(down)).toBe(false);
+    expect(isDefinitiveGrantRejection(new Error('getaddrinfo ENOTFOUND api.trakt.tv'))).toBe(false);
+    expect(isDefinitiveGrantRejection(null)).toBe(false);
+  });
+});
+
+describe('unavailableTraktAppClient', () => {
+  it('answers clean 503s on every read method', async () => {
+    const unavailable = unavailableTraktAppClient();
+    const methods = ['searchText', 'searchByTraktId', 'getSeasons', 'getVideos', 'getImages'];
+    for (let i = 0; i < methods.length; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(unavailable[methods[i]]('x')).rejects.toMatchObject({
+        status: 503,
+        message: expect.stringContaining('TRAKT_CLIENT_ID'),
+      });
+    }
   });
 });
 
@@ -281,6 +319,94 @@ describe('TraktAppClient', () => {
       await expect(client.getSeasons(77)).rejects.toThrow('gateway dead');
       expect(client.traktClient.refresh_token).not.toHaveBeenCalled();
       await expect(isTraktAppConfigured()).resolves.toBe(true);
+    });
+
+    it('a transient refresh failure keeps the stored credential', async () => {
+      await persistAppToken(RAW_BUNDLE);
+      const client = buildClient();
+      client.traktClient.seasons.summary.mockRejectedValue(unauthorizedError());
+      // A 429/5xx from the token endpoint is an outage, not a revoked app:
+      // the stored rows must survive it.
+      const throttled = new Error('Too Many Requests');
+      throttled.response = { statusCode: 429 };
+      client.traktClient.refresh_token.mockRejectedValue(throttled);
+
+      await expect(client.getSeasons(77)).rejects.toThrow('Unauthorized');
+      await expect(isTraktAppConfigured()).resolves.toBe(true);
+      expect(await readAppTokenConfig()).toEqual({
+        accessToken: 'old-access',
+        refreshToken: 'old-refresh',
+        expiresAt: RAW_BUNDLE.expires,
+      });
+    });
+
+    it('a definitive import rejection clears and re-running the auth script heals the live process', async () => {
+      await persistAppToken(RAW_BUNDLE);
+      const client = buildClient();
+      const rejected = new Error('invalid_grant');
+      rejected.response = { statusCode: 400 };
+      client.traktClient.import_token.mockRejectedValue(rejected);
+
+      await expect(client.ensureToken()).resolves.toBe(false);
+      await expect(isTraktAppConfigured()).resolves.toBe(false);
+
+      // Re-auth while the process runs: re-read mode picks the new rows up
+      // without a restart.
+      client.traktClient.import_token.mockReset().mockResolvedValue(null);
+      client.traktClient.export_token.mockReset().mockReturnValue(RAW_BUNDLE);
+      await persistAppToken({
+        access_token: 'fresh-access',
+        refresh_token: 'fresh-refresh',
+        expires: 4102444800000,
+      });
+
+      await expect(client.ensureToken()).resolves.toBe(true);
+      expect(client.traktClient.import_token).toHaveBeenCalledWith({
+        access_token: 'fresh-access',
+        refresh_token: 'fresh-refresh',
+        expires: 4102444800000,
+      });
+    });
+
+    it('a transient import failure keeps the rows and retries on a later call', async () => {
+      await persistAppToken(RAW_BUNDLE);
+      const client = buildClient();
+      const down = new Error('ECONNRESET');
+      client.traktClient.import_token
+        .mockRejectedValueOnce(down)
+        .mockResolvedValue(null);
+
+      await expect(client.ensureToken()).resolves.toBe(false);
+      await expect(isTraktAppConfigured()).resolves.toBe(true);
+
+      await expect(client.ensureToken()).resolves.toBe(true);
+      expect(client.traktClient.import_token).toHaveBeenCalledTimes(2);
+    });
+
+    it('concurrent 401s share one refresh (single-use refresh tokens)', async () => {
+      await persistAppToken(RAW_BUNDLE);
+      const client = buildClient();
+      client.traktClient.seasons.summary.mockRejectedValue(unauthorizedError());
+      client.traktClient.export_token
+        .mockReturnValueOnce(RAW_BUNDLE) // after import_token (unchanged)
+        .mockReturnValue(ROTATED_BUNDLE); // after the shared refresh
+      client.traktClient.refresh_token.mockResolvedValue(ROTATED_BUNDLE);
+
+      // Two concurrent calls race into 401s together.
+      await Promise.allSettled([
+        client.getSeasons(77),
+        client.getSeasons(78),
+      ]);
+
+      // One shared refresh for both — the loser must never re-refresh with
+      // the just-consumed token.
+      expect(client.traktClient.refresh_token).toHaveBeenCalledTimes(1);
+      const config = await readAppTokenConfig();
+      expect(config).toEqual({
+        accessToken: 'new-access',
+        refreshToken: 'new-refresh',
+        expiresAt: ROTATED_BUNDLE.expires,
+      });
     });
   });
 

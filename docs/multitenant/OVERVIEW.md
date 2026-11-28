@@ -1,6 +1,6 @@
 # Multi-tenant Watchlist — plan overview
 
-Status: Phases 1–3 **shipped**; phases 4–7 planned. Written 2026-11-27.
+Status: Phases 1–4 **shipped**; phases 5–7 planned. Written 2026-11-27.
 
 This is the master plan for making Watchlist a service that can be **hosted
 externally for multiple users** while remaining **self-hostable locally**, with
@@ -12,7 +12,7 @@ live next to this file:
 | 1 — Foundation | [PHASE1_FOUNDATION.md](./PHASE1_FOUNDATION.md) | Control-plane DB, per-user tenant DBs, passwordless auth (single-use email login links + API tokens), image scoping, vote-code index, conversion script — **shipped** |
 | 2 — Local lists | [PHASE2_LOCAL_LISTS.md](./PHASE2_LOCAL_LISTS.md) | `Lists` CRUD, add/delete/watched go local, refresh pipeline deleted, manual episode checks + web conversion wizard — **shipped** |
 | 3 — Trakt read-only | [PHASE3_TRAKT_READ_ONLY.md](./PHASE3_TRAKT_READ_ONLY.md) | App-level Trakt client, metadata cache, daily episode sweep script, delete per-user Trakt entirely — **shipped** |
-| 4 — Hosted hardening | [PHASE4_HOSTED_HARDENING.md](./PHASE4_HOSTED_HARDENING.md) | Rate limits, security sweep, login-link hardening, export/download, admin basics |
+| 4 — Hosted hardening | [PHASE4_HOSTED_HARDENING.md](./PHASE4_HOSTED_HARDENING.md) | Rate limits, security sweep, login-link hardening, export/download, admin basics — **shipped** |
 | 5 — Deploy & docs | [PHASE5_DEPLOY_DOCS.md](./PHASE5_DEPLOY_DOCS.md) | Hosted/local compose, SMTP setup, README split, TV app docs |
 | 6 — Device login | [PHASE6_DEVICE_LOGIN.md](./PHASE6_DEVICE_LOGIN.md) | TV/device activation: code+QR flow and email magic-link flow, account creation from device, client-agnostic protocol (Android TV / Roku / Apple TV) |
 | 7 — Passkeys | [PHASE7_PASSKEYS.md](./PHASE7_PASSKEYS.md) | WebAuthn passkey login as the primary web auth; email links stay as the always-available fallback |

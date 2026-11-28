@@ -5,11 +5,14 @@ const { VoteSessionService, sessionAllowsWatchable } = require('../vote_session_
 const { asyncHandler, sendError } = require('../route_helpers');
 const { serveWatchablePoster } = require('../poster_serve');
 const { parseBoolFlag } = require('../watchlist_filters');
+const { perIpLimiter } = require('../rate_limit');
 
 /**
  * Vote sessions live in the host account's tenant DB. Authenticated routes
  * carry req.tenant; the open-join routes resolve the host through the
- * control-plane VoteCodeIndex (code → account).
+ * control-plane VoteCodeIndex (code → account). Code lookup is an
+ * indexed DB equality (like every other secret here — hashed tokens,
+ * PK codes), so no user-controlled value is ever compared in JS.
  */
 async function resolveVoteTenant(req) {
   if (req.tenant) {
@@ -21,7 +24,14 @@ async function resolveVoteTenant(req) {
     return null;
   }
   if (new Date(row.expires_at) < new Date()) {
+    // Sweep-on-access for expired index rows (phase 4 §2).
     await row.destroy();
+    return null;
+  }
+  // Disabled hosts are invisible on the open surface: their codes stop
+  // resolving exactly like unknown codes (phase 4 §2).
+  const host = await metaDb().models.Account.findByPk(row.account_id);
+  if (!host || host.status !== 'active') {
     return null;
   }
   const handle = await tenantManager().forAccount(row.account_id);
@@ -37,6 +47,11 @@ function mountVoteSessionRoutes(apiRouter, deps) {
     playWatchable,
   } = deps;
   const requireAuth = createRequireAuth(authProvider);
+
+  // Open vote surface (phase 4 §1): mutations are tight; reads carry the
+  // 5s polling cadence of the host/phone clients with headroom.
+  const voteReadLimiter = perIpLimiter('VOTE_READ_IP');
+  const voteMutateLimiter = perIpLimiter('VOTE_MUTATE_IP');
 
   const getService = async (req) => {
     const tenant = await resolveVoteTenant(req);
@@ -129,6 +144,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
 
   apiRouter.get(
     '/vote-sessions/:code',
+    voteReadLimiter,
     asyncHandler(async (req, res) => {
       const resolved = await getService(req);
       if (!resolved) {
@@ -146,6 +162,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
 
   apiRouter.get(
     '/vote-sessions/:code/img/:watchableId',
+    voteReadLimiter,
     asyncHandler(async (req, res) => {
       const resolved = await getService(req);
       if (!resolved) {
@@ -173,6 +190,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
 
   apiRouter.post(
     '/vote-sessions/:code/join',
+    voteMutateLimiter,
     asyncHandler(async (req, res) => {
       const resolved = await getService(req);
       if (!resolved) {
@@ -181,12 +199,17 @@ function mountVoteSessionRoutes(apiRouter, deps) {
       }
       try {
         const { displayName } = req.body || {};
-        const { participant, session } = await resolved.service.joinSession(
+        const { participant, session, participantToken } = await resolved.service.joinSession(
           req.params.code,
           displayName,
         );
         res.json({
           participantId: participant.id,
+          // Per-participant secret (phase 4 §6): presented alongside
+          // participantId on start/vote, so a code holder cannot vote
+          // as someone else. Returned once, never stored client-side
+          // beyond the voting page's sessionStorage.
+          participantToken,
           session: await resolved.service.buildSessionResponse(session),
         });
       } catch (e) {
@@ -197,6 +220,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
 
   apiRouter.post(
     '/vote-sessions/:code/start',
+    voteMutateLimiter,
     asyncHandler(async (req, res) => {
       const resolved = await getService(req);
       if (!resolved) {
@@ -209,19 +233,13 @@ function mountVoteSessionRoutes(apiRouter, deps) {
         res.status(404).json({ message: 'Session not found' });
         return;
       }
-      const { participantId } = req.body || {};
-      if (!participantId) {
-        res.status(400).json({ message: 'participantId is required' });
-        return;
-      }
-      const participant = await service.models.VoteParticipant.findOne({
-        where: { id: participantId, vote_session_id: session.id },
-      });
-      if (!participant) {
-        res.status(403).json({ message: 'Participant not in this session' });
+      const { participantId, participantToken } = req.body || {};
+      if (!participantId || !participantToken) {
+        res.status(400).json({ message: 'participantId and participantToken are required' });
         return;
       }
       try {
+        await service.resolveParticipant(session, participantId, participantToken);
         const updated = await service.startSession(session);
         res.json(await service.buildSessionResponse(updated));
       } catch (e) {
@@ -232,6 +250,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
 
   apiRouter.post(
     '/vote-sessions/:code/vote',
+    voteMutateLimiter,
     asyncHandler(async (req, res) => {
       const resolved = await getService(req);
       if (!resolved) {
@@ -244,18 +263,20 @@ function mountVoteSessionRoutes(apiRouter, deps) {
         res.status(404).json({ message: 'Session not found' });
         return;
       }
-      const { participantId, vote, watchableId } = req.body || {};
-      if (!participantId || !vote) {
-        res.status(400).json({ message: 'participantId and vote are required' });
+      const {
+        participantId, participantToken, vote, watchableId,
+      } = req.body || {};
+      if (!participantId || !participantToken || !vote) {
+        res.status(400).json({ message: 'participantId, participantToken and vote are required' });
         return;
       }
       try {
-        const updated = await service.castVote(
-          session,
+        const updated = await service.castVote(session, {
           participantId,
+          participantToken,
           vote,
-          watchableId != null ? Number(watchableId) : undefined,
-        );
+          watchableId: watchableId != null ? Number(watchableId) : undefined,
+        });
         res.json(await service.buildSessionResponse(updated));
       } catch (e) {
         sendError(res, e, 500);

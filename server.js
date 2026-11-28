@@ -9,6 +9,7 @@ const path = require('path');
 const express = require('express');
 const ViteExpress = require('vite-express');
 const cors = require('cors');
+const helmet = require('helmet');
 const bodyParser = require('body-parser');
 const session = require('express-session');
 const SequelizeStore = require('connect-session-sequelize')(session.Store);
@@ -18,6 +19,11 @@ const { configureMetaDb } = require('./api/meta_db');
 const { configureTenantManager, runPendingMigrations } = require('./api/tenants/manager');
 const { receiverRegistry } = require('./api/receivers/registry');
 const paths = require('./api/paths');
+const {
+  isBehindProxy,
+  buildSessionSettings,
+  buildCorsOptions,
+} = require('./api/session_config');
 const AuthProvider = require('./api/auth/auth_provider');
 const Api = require('./api/api');
 
@@ -42,31 +48,36 @@ class Server {
       debug(`Seeded admin account for ${email}`);
     }
 
-    app.use(cors());
+    // Baseline security headers (phase 4). CSP is deliberately off: the
+    // MUI/Emotion CSS-in-JS runtime injects inline <style> elements,
+    // which helmet's default CSP blocks — a real nonce/hash-based CSP
+    // needs Vite build + index.html plumbing first (see TODO.md).
+    // frameguard is off too: the app is deliberately embeddable in
+    // third-party iframes (Home Assistant panel — that is what the
+    // SameSite=None cookie below exists for); X-Frame-Options
+    // SAMEORIGIN would break that. Revisit both with the future CSP.
+    app.use(helmet({ contentSecurityPolicy: false, frameguard: false }));
+    // CORS is locked to the configured public origin; unset APP_URL
+    // means same-origin only (the SPA and vote-join pages are
+    // same-site).
+    app.use(cors(buildCorsOptions()));
     app.use(express.json());
     app.use(bodyParser.urlencoded({ extended: false }));
-    const sessionSettings = {
+
+    // Trusting X-Forwarded-For must be an explicit deployment choice: a
+    // proxy-less production deploy would otherwise make req.ip (and
+    // every per-IP rate limit keyed on it) client-spoofable.
+    if (isBehindProxy()) {
+      app.set('trust proxy', 1); // trust the first proxy hop
+    }
+
+    const sessionSettings = buildSessionSettings({
       secret: process.env.SESSION_SECRET,
-      resave: false,
-      saveUninitialized: false,
-      maxAge: 604800000, // one week
-      rolling: true,
-      cookie: { secure: 'auto' },
       store: new SequelizeStore({
         db: meta.sequelize,
         tableName: 'Sessions',
       }),
-    };
-
-    if (app.get('env') === 'production') {
-      app.set('trust proxy', 1); // trust first proxy
-      // Embedded contexts (e.g. a Home Assistant panel iframe) are third-party:
-      // modern browsers and Android WebView only carry the session cookie there
-      // when it is marked SameSite=None; Secure. Anything else is treated as
-      // SameSite=Lax and dropped inside the iframe, which 401s the SPA.
-      sessionSettings.cookie.secure = true;
-      sessionSettings.cookie.sameSite = 'none';
-    }
+    });
     app.use(session(sessionSettings));
 
     const authProvider = new AuthProvider();

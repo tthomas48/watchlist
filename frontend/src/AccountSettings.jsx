@@ -13,6 +13,7 @@ import {
 } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import DownloadIcon from '@mui/icons-material/Download';
 import VpnKeyIcon from '@mui/icons-material/VpnKey';
 import LogoutIcon from '@mui/icons-material/Logout';
 import { MessageContext } from './context/MessageContext';
@@ -78,6 +79,7 @@ function AccountSettings({ onClose, embedded }) {
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
   const [createdToken, setCreatedToken] = useState(null);
   const [copyState, setCopyState] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
   const emailForm = useForm({ defaultValues: { email: '' } });
   const tokenForm = useForm({ defaultValues: { label: '' } });
@@ -139,6 +141,43 @@ function AccountSettings({ onClose, embedded }) {
     window.location.href = '/login';
   };
 
+  /**
+   * Download the account's data export (phase 4): a zip of the tenant DB
+   * and this account's images. Fetched via XHR-style fetch so a 429 (one
+   * export per hour) surfaces as a message instead of navigating the
+   * tab to a JSON error body.
+   */
+  const handleExport = async () => {
+    try {
+      setExporting(true);
+      const res = await fetch('/api/export', { withCredentials: true });
+      if (!res.ok) {
+        let message = `Export failed (HTTP ${res.status})`;
+        const json = await Api.parseJson(res).catch(() => null);
+        if (json?.message) {
+          message = json.message;
+        }
+        sendMessage(message, 'error');
+        return;
+      }
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'watchlist-export.zip';
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      sendMessage(e.message, 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const dismissCreatedToken = () => {
     setCreatedToken(null);
     setCopyState(null);
@@ -198,6 +237,22 @@ function AccountSettings({ onClose, embedded }) {
               </Button>
             </Stack>
           </form>
+        </Box>
+        <Divider />
+        <Box>
+          <Typography variant="subtitle1">Data</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+            A zip of your watchlist database and images — a drop-in for a
+            local install (once per hour).
+          </Typography>
+          <Button
+            variant="outlined"
+            startIcon={<DownloadIcon />}
+            disabled={exporting}
+            onClick={handleExport}
+          >
+            {exporting ? 'Preparing…' : 'Download my data'}
+          </Button>
         </Box>
         <Divider />
         <Box>

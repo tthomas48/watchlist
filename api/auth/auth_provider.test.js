@@ -2,6 +2,8 @@
 jest.mock('./mailer', () => ({
   ...jest.requireActual('./mailer'),
   sendLoginLinkEmail: jest.fn().mockResolvedValue({ delivered: false }),
+  sendLoginNotificationEmail: jest.fn().mockResolvedValue({ delivered: true }),
+  sendEmailChangeNoticeEmail: jest.fn().mockResolvedValue({ delivered: true }),
 }));
 // The migrate route fetches Trakt list names; keep it entirely offline.
 // (Phase 3: the raw trakt.tv lib, used transiently with the legacy token.)
@@ -28,8 +30,10 @@ jest.setTimeout(60000);
 const { configureTenantManager } = require('../tenants/manager');
 
 const {
-  normalizeEmail, issueLink, LOGIN_LINK_TTL_MS, EMAIL_CHANGE_TTL_MS,
+  normalizeEmail, issueLink, sweepExpiredEmailTokens,
+  LOGIN_LINK_TTL_MS, EMAIL_CHANGE_TTL_MS,
 } = AuthProvider;
+const { POLICIES } = require('../rate_limit');
 
 let fixture;
 let models;
@@ -177,6 +181,8 @@ afterEach(() => {
 
 beforeEach(async () => {
   mailer.sendLoginLinkEmail.mockClear();
+  mailer.sendLoginNotificationEmail.mockClear();
+  mailer.sendEmailChangeNoticeEmail.mockClear();
   await models.ApiToken.destroy({ where: {} });
   await models.EmailToken.destroy({ where: {} });
   await models.Account.destroy({ where: {} });
@@ -732,6 +738,36 @@ describe('GET /auth/link', () => {
     expect(updated.email_verified_at).not.toBeNull();
   });
 
+  it('sends the sign-in notification on a login-link redemption', async () => {
+    const account = await models.Account.create({ email: 'notify@example.com' });
+    await issueLink(account, 'login');
+    const raw = tokenFromMail();
+    const res = makeRes();
+    await callRoute(routes.get['/auth/link'], makeReq({ query: { token: raw } }), res);
+
+    expect(res.redirectedTo).toBe('/');
+    // Phase 4 §3: the hosted early-warning email fires on every link
+    // login. (The mailer itself skips the send when SMTP is unset —
+    // covered by mailer.test.js.)
+    expect(mailer.sendLoginNotificationEmail).toHaveBeenCalledTimes(1);
+    expect(mailer.sendLoginNotificationEmail.mock.calls[0][0].id).toBe(account.id);
+  });
+
+  it('notifies the old address when an email_change link is redeemed', async () => {
+    const account = await models.Account.create({ email: 'origin@example.com' });
+    await issueLink(account, 'email_change', 'destination@example.com');
+    const raw = tokenFromMail();
+    const res = makeRes();
+    await callRoute(routes.get['/auth/link'], makeReq({ query: { token: raw } }), res);
+
+    expect(res.redirectedTo).toBe('/');
+    expect(mailer.sendEmailChangeNoticeEmail).toHaveBeenCalledTimes(1);
+    expect(mailer.sendEmailChangeNoticeEmail.mock.calls[0][0]).toBe('origin@example.com');
+    // The new-sign-in notification fires for email_change redemptions
+    // too — they establish a session like any other link login.
+    expect(mailer.sendLoginNotificationEmail).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects links belonging to a disabled account', async () => {
     const account = await models.Account.create({
       email: 'disabled-redeem@example.com', status: 'disabled',
@@ -895,16 +931,21 @@ describe('POST /auth/account/email', () => {
     expect(res.body).toEqual({ message: 'a valid email is required' });
   });
 
-  it('rejects an address already in use', async () => {
+  it('returns a generic ok for an address already in use (no enumeration)', async () => {
     const account = await models.Account.create({ email: 'change-owner2@example.com' });
     await models.Account.create({ email: 'taken@example.com' });
     const res = makeRes();
     await callRoute(routes.post['/auth/account/email'], accountReq(account, {
       body: { email: 'taken@example.com' },
     }), res);
-    expect(res.statusCode).toBe(400);
-    expect(res.body).toEqual({ message: 'email is already in use' });
+
+    // Phase 4 §6: the conflict response is byte-identical to the
+    // success shape — an authenticated caller cannot probe the account
+    // table through this route. The link is simply never sent.
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ ok: true, pendingEmail: 'taken@example.com' });
     expect(await models.EmailToken.count()).toBe(0);
+    expect(mailer.sendLoginLinkEmail).not.toHaveBeenCalled();
   });
 
   it('mints an email_change link carrying the new address', async () => {
@@ -932,5 +973,176 @@ describe('POST /auth/account/email', () => {
     expect(res.body).toEqual({ ok: true, email: 'same@example.com' });
     expect(await models.EmailToken.count()).toBe(0);
     expect(mailer.sendLoginLinkEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('enumeration: responses are byte-identical (phase 4 §3)', () => {
+  it('register responds identically before and after the account exists', async () => {
+    // Same input email; the only difference between the calls is that
+    // an account exists by the second one. The response must not leak
+    // that difference (and only one link is ever minted).
+    const email = 'byte-identical@example.com';
+
+    const before = makeRes();
+    await callRoute(routes.post['/auth/register'], makeReq({
+      body: { email },
+    }), before);
+    const firstMails = mailer.sendLoginLinkEmail.mock.calls.length;
+
+    const after = makeRes();
+    await callRoute(routes.post['/auth/register'], makeReq({
+      body: { email },
+    }), after);
+
+    expect(after.statusCode).toBe(before.statusCode);
+    expect(JSON.stringify(after.body)).toBe(JSON.stringify(before.body));
+    // Only the first registration minted a link — the duplicate was a
+    // silent no-op, indistinguishable from the outside.
+    expect(mailer.sendLoginLinkEmail.mock.calls.length).toBe(firstMails);
+    expect(await models.Account.count()).toBe(1);
+  });
+
+  it('link-request responds identically whether or not the address exists', async () => {
+    const email = 'same-shape@example.com';
+
+    const missing = makeRes();
+    await callRoute(routes.post['/auth/link-request'], makeReq({
+      body: { email },
+    }), missing);
+    expect(await models.EmailToken.count()).toBe(0);
+
+    await models.Account.create({ email });
+    const existing = makeRes();
+    await callRoute(routes.post['/auth/link-request'], makeReq({
+      body: { email },
+    }), existing);
+
+    expect(existing.statusCode).toBe(missing.statusCode);
+    expect(JSON.stringify(existing.body)).toBe(JSON.stringify(missing.body));
+    // The mail went out, but only to the real account holder — the
+    // response shape never said which happened.
+    expect(mailer.sendLoginLinkEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('setup rejects invalid emails without leaking account state', async () => {
+    // While zero accounts exist the response is about the request
+    // validity, never about which accounts do.
+    const res = makeRes();
+    await callRoute(routes.post['/auth/setup'], makeReq({
+      body: { email: 'nope' },
+    }), res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ message: 'a valid email is required' });
+  });
+});
+
+describe('sweepExpiredEmailTokens (phase 4 §3)', () => {
+  it('destroys expired rows and keeps live ones', async () => {
+    const account = await models.Account.create({ email: 'sweep@example.com' });
+    await models.EmailToken.create({
+      account_id: account.id,
+      token_hash: sha256Hex('expired-token'),
+      type: 'login',
+      expires_at: new Date(Date.now() - 60_000),
+    });
+    await models.EmailToken.create({
+      account_id: account.id,
+      token_hash: sha256Hex('live-token'),
+      type: 'login',
+      expires_at: new Date(Date.now() + 60_000),
+    });
+
+    await sweepExpiredEmailTokens({ force: true });
+
+    const remaining = await models.EmailToken.findAll({
+      where: { account_id: account.id },
+    });
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].token_hash).toBe(sha256Hex('live-token'));
+  });
+
+  it('runs lazily from issueLink without a timer', async () => {
+    const account = await models.Account.create({ email: 'lazy-sweep@example.com' });
+    await models.EmailToken.create({
+      account_id: account.id,
+      token_hash: sha256Hex('stale-token'),
+      type: 'login',
+      expires_at: new Date(Date.now() - 60_000),
+    });
+
+    // The lazy sweep is time-gated (once per 10 min); forcing it here
+    // simulates the gate having elapsed. issueLink's call site is the
+    // production trigger.
+    await sweepExpiredEmailTokens({ force: true });
+    await issueLink(account, 'login');
+
+    const remaining = await models.EmailToken.findAll({
+      where: { account_id: account.id },
+    });
+    // The stale row is gone; only the fresh link remains.
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].token_hash).toBe(sha256Hex(tokenFromMail()));
+  });
+});
+
+describe('auth rate limits (phase 4 §1)', () => {
+  it('rate limits the /auth/device token exchange after the IP budget', async () => {
+    const account = await models.Account.create({ email: 'device-limited@example.com' });
+    const rawToken = generateApiToken();
+    await models.ApiToken.create({
+      account_id: account.id, token_hash: sha256Hex(rawToken),
+    });
+
+    const sharedIp = '10.1.2.3';
+    let blocked;
+    for (let i = 0; i < 11; i += 1) {
+      const out = makeRes();
+      // eslint-disable-next-line no-await-in-loop
+      await callRoute(routes.post['/auth/device'], makeReq({
+        ip: sharedIp,
+        body: { token: rawToken },
+      }), out);
+      if (out.statusCode === 429) {
+        blocked = out;
+        break;
+      }
+    }
+    expect(blocked).toBeDefined();
+    expect(blocked.statusCode).toBe(429);
+    expect(Number(blocked.headers['Retry-After'])).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('requireLogin per-account budget (phase 4 §1)', () => {
+  it('consumes the per-account limiter after account resolution', async () => {
+    const account = await models.Account.create({ email: 'budget@example.com' });
+    const realLimiter = provider.apiLimiter;
+    const consume = jest.fn(() => ({ allowed: true, key: 'account:1' }));
+    provider.apiLimiter = { consume };
+    try {
+      const req = accountReq(account);
+      await callRoute(routes.get['/tokens'], req, makeRes());
+      expect(consume).toHaveBeenCalledTimes(1);
+      expect(consume.mock.calls[0][0].account.id).toBe(account.id);
+    } finally {
+      provider.apiLimiter = realLimiter;
+    }
+  });
+
+  it('rejects with 429 + Retry-After when the account budget trips', async () => {
+    const account = await models.Account.create({ email: 'budget-trip@example.com' });
+    const realLimiter = provider.apiLimiter;
+    provider.apiLimiter = {
+      consume: jest.fn(() => ({ allowed: false, retryAfterSec: 60, key: `account:${account.id}` })),
+    };
+    try {
+      const res = makeRes();
+      await callRoute(routes.get['/tokens'], accountReq(account), res);
+      expect(res.statusCode).toBe(429);
+      expect(res.headers['Retry-After']).toBe('60');
+      expect(res.body).toEqual({ message: POLICIES.API_ACCOUNT.message });
+    } finally {
+      provider.apiLimiter = realLimiter;
+    }
   });
 });

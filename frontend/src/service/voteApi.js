@@ -28,11 +28,11 @@ export async function joinVoteSession(code, displayName) {
   return json;
 }
 
-export async function startVoteSession(code, participantId) {
+export async function startVoteSession(code, participantId, participantToken) {
   const res = await fetch(`/api/vote-sessions/${encodeURIComponent(code)}/start`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ participantId }),
+    body: JSON.stringify({ participantId, participantToken }),
   });
   const json = await parseVoteJson(res);
   if (!res.ok) {
@@ -41,11 +41,13 @@ export async function startVoteSession(code, participantId) {
   return json;
 }
 
-export async function castVote(code, { participantId, vote, watchableId }) {
+export async function castVote(code, {
+  participantId, participantToken, vote, watchableId,
+}) {
   const res = await fetch(`/api/vote-sessions/${encodeURIComponent(code)}/vote`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ participantId, vote, watchableId }),
+    body: JSON.stringify({ participantId, participantToken, vote, watchableId }),
   });
   const json = await parseVoteJson(res);
   if (!res.ok) {
@@ -58,12 +60,37 @@ export function participantStorageKey(code) {
   return `watchlist.vote.participant.${code}`;
 }
 
-export function loadParticipantId(code) {
-  return sessionStorage.getItem(participantStorageKey(code));
+/**
+ * The join response's participantToken is the voting secret (phase 4);
+ * both id and token live in sessionStorage per session code. A stale or
+ * unparsable entry is treated as "not joined" so the join form reappears
+ * (joining re-mints both values).
+ */
+export function loadParticipant(code) {
+  const raw = sessionStorage.getItem(participantStorageKey(code));
+  if (!raw) {
+    return { participantId: null, participantToken: null };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      participantId: parsed.id ?? null,
+      participantToken: parsed.token ?? null,
+    };
+  } catch {
+    return { participantId: null, participantToken: null };
+  }
 }
 
-export function saveParticipantId(code, participantId) {
-  sessionStorage.setItem(participantStorageKey(code), participantId);
+export function saveParticipant(code, participantId, participantToken) {
+  sessionStorage.setItem(
+    participantStorageKey(code),
+    JSON.stringify({ id: participantId, token: participantToken }),
+  );
+}
+
+export function clearParticipant(code) {
+  sessionStorage.removeItem(participantStorageKey(code));
 }
 
 const voterDisplayNameKey = 'watchlist.vote.displayName';

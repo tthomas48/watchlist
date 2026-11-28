@@ -9,7 +9,7 @@ const {
   getTitle, getTraktId, getTraktIds, listedAtFromTraktItem,
 } = require('./helpers');
 const { getCapabilities } = require('./capabilities');
-const { traktAppClient } = require('./trakt_app_client');
+const { traktAppClient, unavailableTraktAppClient } = require('./trakt_app_client');
 const { fetchShowStreaming } = require('./streaming_availability_client');
 const {
   parseUserStreamingAccess,
@@ -38,6 +38,9 @@ const {
 } = require('./poster_trakt_cache');
 const mountVoteSessionRoutes = require('./routes/vote_sessions');
 const mountListRoutes = require('./routes/lists');
+const mountExportRoutes = require('./routes/export');
+const mountAdminRoutes = require('./routes/admin');
+const { perAccountLimiter } = require('./rate_limit');
 const mountRogerEbertRoutes = require('./routes/rogerebert');
 const mountTrailerRoutes = require('./routes/trailer');
 const mountPeopleRoutes = require('./routes/people');
@@ -94,11 +97,12 @@ class Api {
     this.authProvider = authProvider;
     this.receivers = receiverRegistry;
     // App-level read-only Trakt client (phase 3): one shared application
-    // identity for every user — no per-user token import anywhere. Null
-    // when TRAKT_CLIENT_ID is unset (tests).
-    if (process.env.TRAKT_CLIENT_ID) {
-      this.traktClient = traktAppClient();
-    }
+    // identity for every user — no per-user token import anywhere. When
+    // TRAKT_CLIENT_ID is unset (tests, misconfigured deploy) a stub
+    // answers clean 503s instead of TypeErrors.
+    this.traktClient = process.env.TRAKT_CLIENT_ID
+      ? traktAppClient()
+      : unavailableTraktAppClient();
   }
 
   handleError(res, err) {
@@ -106,9 +110,18 @@ class Api {
     if (status >= 500) {
       Sentry.captureException(err);
     }
-    const msg = JSON.stringify(err, Object.getOwnPropertyNames(err));
-    debug(msg);
-    res.status(status).send(msg);
+    const detail = JSON.stringify(err, Object.getOwnPropertyNames(err));
+    debug(detail);
+    // Production clients never see raw error objects: the serialization
+    // above includes stacks, and thrown messages may name server paths.
+    // Client errors keep their intended message; server errors get a
+    // generic one. Non-production keeps the full detail for debugging.
+    if (process.env.NODE_ENV === 'production') {
+      const message = status >= 500 ? 'Internal server error' : (err.message || 'Error');
+      res.status(status).json({ message });
+      return;
+    }
+    res.status(status).send(detail);
   }
 
   /**
@@ -207,6 +220,12 @@ class Api {
 
   addRoutes(apiRouter) {
     this.authProvider.addRoutes(apiRouter);
+
+    // Trakt-backed reads (phase 4 §1): a small per-account sub-budget so
+    // one user cannot drain the shared app-level Trakt key. Separate
+    // instances per surface — each route gets its own 30/min.
+    const traktSearchLimiter = perAccountLimiter('TRAKT_READS_ACCOUNT');
+    const episodeCheckLimiter = perAccountLimiter('TRAKT_READS_ACCOUNT');
 
     apiRouter.get('/logout', (req, res) => {
       // Clears the native accountId session identity.
@@ -356,42 +375,47 @@ class Api {
       }
     });
 
-    apiRouter.get('/trakt/search', this.authProvider.requireLogin, async (req, res) => {
-      try {
-        const q = (req.query.q || req.query.query || '').trim();
-        const type = (req.query.type || 'movie,show').trim();
-        if (!q) {
-          res.status(400).json({ message: 'Missing search query (q)' });
-          return;
+    apiRouter.get(
+      '/trakt/search',
+      this.authProvider.requireLogin,
+      traktSearchLimiter,
+      async (req, res) => {
+        try {
+          const q = (req.query.q || req.query.query || '').trim();
+          const type = (req.query.type || 'movie,show').trim();
+          if (!q) {
+            res.status(400).json({ message: 'Missing search query (q)' });
+            return;
+          }
+          const fields = (req.query.fields || '').trim() || undefined;
+          const limit = parseOptionalIntQuery(req.query.limit, { min: 1, max: 100 });
+          const page = parseOptionalIntQuery(req.query.page, { min: 1, max: 1000 });
+          const pagination = limit != null || page != null;
+
+          // Phase 3: the app-level client (shared identity, meta cache,
+          // outbound budget). Personalized recommendation boosting is gone —
+          // it was meaningless once Trakt became one shared read-only account.
+          let results = await this.traktClient.searchText(q, type, {
+            fields,
+            limit,
+            page,
+            pagination,
+          });
+
+          const isPaginatedSearch = results
+            && typeof results === 'object'
+            && !Array.isArray(results)
+            && Array.isArray(results.data);
+          if (isPaginatedSearch) {
+            results = results.data;
+          }
+
+          res.json({ results });
+        } catch (e) {
+          this.handleError(res, e);
         }
-        const fields = (req.query.fields || '').trim() || undefined;
-        const limit = parseOptionalIntQuery(req.query.limit, { min: 1, max: 100 });
-        const page = parseOptionalIntQuery(req.query.page, { min: 1, max: 1000 });
-        const pagination = limit != null || page != null;
-
-        // Phase 3: the app-level client (shared identity, meta cache,
-        // outbound budget). Personalized recommendation boosting is gone —
-        // it was meaningless once Trakt became one shared read-only account.
-        let results = await this.traktClient.searchText(q, type, {
-          fields,
-          limit,
-          page,
-          pagination,
-        });
-
-        const isPaginatedSearch = results
-          && typeof results === 'object'
-          && !Array.isArray(results)
-          && Array.isArray(results.data);
-        if (isPaginatedSearch) {
-          results = results.data;
-        }
-
-        res.json({ results });
-      } catch (e) {
-        this.handleError(res, e);
-      }
-    });
+      },
+    );
 
     apiRouter.post('/play/:service_type/:id/', this.authProvider.requireLogin, async (req, res) => {
       try {
@@ -540,30 +564,35 @@ class Api {
 
     // On-demand "new episodes" check for one show (phase 2 replaces the
     // 24h refresh with explicit checks).
-    apiRouter.post('/watchables/:id/check-episodes', this.authProvider.requireLogin, async (req, res) => {
-      try {
-        const watchable = await req.models.Watchable.findOne({
-          where: { id: req.params.id },
-        });
-        if (!watchable) {
-          res.status(404).json({ message: 'not found' });
-          return;
+    apiRouter.post(
+      '/watchables/:id/check-episodes',
+      this.authProvider.requireLogin,
+      episodeCheckLimiter,
+      async (req, res) => {
+        try {
+          const watchable = await req.models.Watchable.findOne({
+            where: { id: req.params.id },
+          });
+          if (!watchable) {
+            res.status(404).json({ message: 'not found' });
+            return;
+          }
+          if (watchable.media_type !== 'show') {
+            res.status(400).json({ message: 'episode checks only apply to shows' });
+            return;
+          }
+          const out = await checkWatchableEpisodes(req.models, watchable);
+          res.json({
+            checked: 1,
+            newNotifications: out.notifications.length,
+            created: out.created,
+            notifications: out.notifications,
+          });
+        } catch (e) {
+          this.handleError(res, e);
         }
-        if (watchable.media_type !== 'show') {
-          res.status(400).json({ message: 'episode checks only apply to shows' });
-          return;
-        }
-        const out = await checkWatchableEpisodes(req.models, watchable);
-        res.json({
-          checked: 1,
-          newNotifications: out.notifications.length,
-          created: out.created,
-          notifications: out.notifications,
-        });
-      } catch (e) {
-        this.handleError(res, e);
-      }
-    });
+      },
+    );
 
     apiRouter.post('/watchables/:id', this.authProvider.requireLogin, async (req, res) => {
       try {
@@ -736,9 +765,10 @@ class Api {
         if (!posterUrl) {
           const sresInner = await this.traktClient.searchByTraktId(type, idNum);
           if (sresInner.length > 0) {
+            // Copy, never mutate: the app client coalesces concurrent
+            // fetches, so the returned object may be shared.
             const { ids } = sresInner[0][type];
-            ids.type = type;
-            const images = await this.traktClient.getImages(ids);
+            const images = await this.traktClient.getImages({ ...ids, type });
             posterUrl = posterHelper.normalizePosterValue(images?.poster);
           }
         }
@@ -857,6 +887,10 @@ class Api {
       authProvider: this.authProvider,
       traktClient: this.traktClient,
     });
+
+    // Phase 4: per-account data export and the minimal admin surface.
+    mountExportRoutes(apiRouter, { authProvider: this.authProvider });
+    mountAdminRoutes(apiRouter, { authProvider: this.authProvider });
 
     return apiRouter;
   }

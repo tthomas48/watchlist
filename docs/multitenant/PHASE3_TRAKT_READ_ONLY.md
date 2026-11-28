@@ -179,7 +179,7 @@ is a two-step checklist for one operator, not a migration matrix:
 ## 8. Implementation notes (shipped)
 
 Everything in §1–§7 landed as written, with the deviations below (`pnpm test`
-55 suites / 324 tests green, `pnpm run lint` clean).
+55 suites / 332 tests green, `pnpm run lint` clean).
 
 **App client (§1):**
 
@@ -187,8 +187,9 @@ Everything in §1–§7 landed as written, with the deviations below (`pnpm test
   `configureTraktAppClient()` / `traktAppClient()` singleton following the
   `configureMetaDb` / `configureTenantManager` pattern — the Api wiring, the
   sweep, and the tests all resolve through it. `ensureToken()` is memoized
-  per in-flight batch; `import_token`'s auto-refresh rotation is persisted
-  only when it actually changed (no redundant AppConfig writes per call).
+  per in-flight batch; the imported bundle becomes the in-memory working
+  copy (never re-imported over), with `import_token`'s auto-refresh
+  rotation persisted only when it actually changed.
 - **In-flight coalescing added to `cached()`**: concurrent misses on the same
   cache key share one outbound promise. Without it the sweep's two
   concurrent list workers could race the cache write and fetch the same
@@ -211,6 +212,8 @@ Everything in §1–§7 landed as written, with the deviations below (`pnpm test
   content-addressed `img/trakt/` disk cache is the stronger cache), per §1.
 - The outbound budget is a classic refill bucket: capacity 300,
   150/min (2.5/s), waiters queued FIFO on an unref'd timer, never failed.
+  When `TRAKT_CLIENT_ID` is unset, an `unavailableTraktAppClient()` stub
+  answers clean 503s on the read surface instead of TypeErrors-turned-500s.
 
 **Auth & identity (§4):**
 
@@ -253,9 +256,12 @@ Everything in §1–§7 landed as written, with the deviations below (`pnpm test
   tenant that cannot open is a **counted failure**, never a sweep abort.
 - `scripts/episode-sweep.js` is a thin wrapper over
   `runSweepProcess({ dataDir, meta })` (injectable meta handle, mirroring
-  `convertLegacyInstall`); it prints the one-line summary and exits
-  non-zero only on fatal boot errors — per-list/per-show failures stay
-  inside the summary. Also exposed as `pnpm run sweep:episodes`.
+  `convertLegacyInstall`); it prints the one-line summary and exits with
+  `sweepExitCode(summary)`: fatal boot errors, and a sweep where work
+  existed and NOTHING succeeded (dead Trakt / broken app token) fail the
+  run for the scheduler; per-show flakes stay non-fatal inside the summary.
+  Exits use `process.exitCode` + natural exit so a piped stdout (cron mail)
+  is never truncated. Also exposed as `pnpm run sweep:episodes`.
 - The exit-code test poisons the dataDir with an `ENOTDIR` path rather
   than the sqlite file: a broken sqlite *storage path* hangs the pool
   silently (the process drains and exits 0), which would not exercise the
@@ -275,3 +281,56 @@ longer tell TV clients to send a (nonexistent) Trakt token as Bearer —
 document the `http://localhost:17742/callback` redirect URI and
 `pnpm run trakt:app-auth`. Compose/cron recipes stay with phase 5 as
 planned.
+
+**Pre-merge audit round (all high/medium findings fixed before shipping):**
+
+- **Transient failures could destroy the stored app credential.** Both
+  token-layer catch blocks cleared the AppConfig rows on *any* error — a
+  429/5xx/DNS hiccup during a refresh, or a locked SQLite after a rotation
+  that already succeeded at Trakt, would delete a valid credential (the
+  rotated refresh token is single-use, so recovery was manual re-auth).
+  Now only a **definitive grant rejection** (token-endpoint 400, or the
+  lib's www-authenticate plain-Error 401s — see `isDefinitiveGrantRejection`)
+  clears; transient failures keep the rows and retry on later calls, and a
+  failed persist keeps the in-memory rotation (one immediate retry covers
+  brief locks). After a definitive rejection the client drops back to
+  re-read mode, so **re-running `trakt:app-auth` heals the live process
+  without a restart**.
+- **Concurrent 401s raced the single-use refresh token** (the sweep runs two
+  list workers): both would refresh with the same old token — one loses,
+  and its old clear-path deleted the winner's fresh rotation.
+  `refreshAppToken()` is now single-flighted; losers await the winner and
+  retry their call against the rotated bundle (dedicated test: two racing
+  401 calls → one `refresh_token` call).
+- **`poster_helper`'s fallback poked the raw lib** (`traktClient.search.id`),
+  bypassing the meta cache, the token bucket, and `ensureToken` — reachable
+  even from the unauthenticated vote-join poster route. It now goes through
+  the client's `searchByTraktId` like every other call, and `/api/img/trakt`
+  copies the returned ids instead of mutating a possibly coalesced object.
+- **SQLite `removeColumn` drops plain indexes** during its table rebuild —
+  the migration would have silently lost the load-bearing
+  `Watchables(list_id)` index (every list read and sweep job would table-
+  scan). The provenance migration now re-creates it (in `up()` and the
+  `down()` rebuilds). Unique constraints were verified to survive
+  (including the accounts email unique and the episodes composite).
+- **Missing `TRAKT_CLIENT_ID`** used to turn search/add/check/trailer into
+  TypeError-500s; the Api now wires `unavailableTraktAppClient()` (clean
+  503s) when the env is unset.
+- **`trakt-app-auth.js` callback gaps:** a denied authorization
+  (`?error=access_denied`) hung the script forever, and `exchange_code`'s
+  synchronous state-mismatch throw crashed it uncaught from the request
+  listener. Both paths now reject cleanly (400 to the browser), with a
+  ten-minute overall timeout.
+- **The NULL-email migration gate's instruction pointed at a route the
+  throwing migration had just made unreachable** (migrations run at boot);
+  it now tells the operator to boot the previous release or edit
+  meta.sqlite directly.
+- **Sweep exit code vs. §3's alerting promise:** per-show flakes stay
+  non-fatal, but a sweep where work existed and nothing succeeded
+  (dead Trakt all day) now exits non-zero via `sweepExitCode(summary)`
+  — cron alerts on total failure, not on one broken show.
+- Deferred with rationale: `poster_helper.js`'s pre-existing
+  `no-use-before-define` / operator-linebreak findings and `api/api.js`'s
+  nested-ternary/max-len lines are outside the project's lint glob
+  (top-level `api/*.js` files have never been in it) and were left
+  untouched rather than opportunistically refactored.

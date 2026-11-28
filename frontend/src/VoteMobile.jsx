@@ -12,27 +12,33 @@ import {
   castVote,
   fetchVoteSession,
   joinVoteSession,
-  loadParticipantId,
+  loadParticipant,
   loadVoterDisplayName,
-  saveParticipantId,
+  saveParticipant,
   saveVoterDisplayName,
   startVoteSession,
+  clearParticipant,
 } from './service/voteApi';
+
+const EMPTY_PARTICIPANT = { participantId: null, participantToken: null };
 
 function VoteMobile() {
   const { code } = useParams();
   const [displayName, setDisplayName] = useState(() => loadVoterDisplayName());
-  const [participantId, setParticipantId] = useState(() => loadParticipantId(code));
+  const [participant, setParticipant] = useState(() => loadParticipant(code));
   const [joinError, setJoinError] = useState(null);
   const [startError, setStartError] = useState(null);
   const [round1VotedFor, setRound1VotedFor] = useState(null);
   const [round2Picked, setRound2Picked] = useState(false);
+  const { participantId, participantToken } = participant;
 
   const sessionQuery = useQuery({
     queryKey: ['vote-session-mobile', code, participantId],
     queryFn: () => fetchVoteSession(code),
     enabled: Boolean(participantId),
-    refetchInterval: 1000,
+    // 5s cadence (phase 4): matches the open vote routes' per-IP read
+    // budget with headroom for votes and poster fetches.
+    refetchInterval: 5000,
   });
 
   const joinMutation = useMutation({
@@ -40,14 +46,43 @@ function VoteMobile() {
   });
 
   const startMutation = useMutation({
-    mutationFn: () => startVoteSession(code, participantId),
+    mutationFn: () => startVoteSession(code, participantId, participantToken),
   });
 
   const voteMutation = useMutation({
-    mutationFn: (payload) => castVote(code, { participantId, ...payload }),
+    mutationFn: (payload) => castVote(code, { participantId, participantToken, ...payload }),
   });
 
   const session = sessionQuery.data;
+
+  /**
+   * A rejected participant secret (stale sessionStorage across a server
+   * restart or code change) sends the user back to the join form —
+   * joining re-mints both values.
+   */
+  const resetIfParticipantError = (e) => {
+    if (String(e?.message || '').toLowerCase().includes('participant')) {
+      clearParticipant(code);
+      setParticipant(EMPTY_PARTICIPANT);
+      return true;
+    }
+    return false;
+  };
+
+  const handleJoin = () => {
+    joinMutation.mutate(undefined, {
+      onSuccess: (data) => {
+        saveVoterDisplayName(displayName);
+        saveParticipant(code, data.participantId, data.participantToken);
+        setParticipant({
+          participantId: data.participantId,
+          participantToken: data.participantToken,
+        });
+        setJoinError(null);
+      },
+      onError: (e) => setJoinError(e.message),
+    });
+  };
 
   useEffect(() => {
     setRound1VotedFor(null);
@@ -61,18 +96,6 @@ function VoteMobile() {
 
   const voting = voteMutation.isPending;
 
-  const handleJoin = () => {
-    joinMutation.mutate(undefined, {
-      onSuccess: (data) => {
-        saveVoterDisplayName(displayName);
-        saveParticipantId(code, data.participantId);
-        setParticipantId(data.participantId);
-        setJoinError(null);
-      },
-      onError: (e) => setJoinError(e.message),
-    });
-  };
-
   const submitVote = (payload) => {
     voteMutation.mutate(payload, {
       onSuccess: (_data, variables) => {
@@ -83,6 +106,7 @@ function VoteMobile() {
         }
         sessionQuery.refetch();
       },
+      onError: (e) => { resetIfParticipantError(e); },
     });
   };
 
@@ -158,7 +182,11 @@ function VoteMobile() {
                 setStartError(null);
                 sessionQuery.refetch();
               },
-              onError: (e) => setStartError(e.message),
+              onError: (e) => {
+                if (!resetIfParticipantError(e)) {
+                  setStartError(e.message);
+                }
+              },
             });
           }}
         >

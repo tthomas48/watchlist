@@ -6,7 +6,7 @@ const { spawn } = require('child_process');
 
 const { setupMetaDb, repoRoot } = require('../tests/db_fixtures');
 const { configureTenantManager } = require('./tenants/manager');
-const { runEpisodeSweep } = require('./episode_sweep');
+const { runEpisodeSweep, sweepExitCode } = require('./episode_sweep');
 const { TraktAppClient, configureTraktAppClient } = require('./trakt_app_client');
 
 // Meta + domain migrations per test (fresh fixture each time: SQLite reuses
@@ -182,6 +182,16 @@ describe('episode_sweep', () => {
       where: { watchable_id: good.show.id },
     });
     expect(episodes.length).toBe(2);
+  });
+});
+
+describe('sweepExitCode', () => {
+  it('fails only when work existed and nothing succeeded', () => {
+    expect(sweepExitCode({ lists: 0, checked: 0, failures: 0 })).toBe(0);
+    expect(sweepExitCode({ lists: 5, checked: 3, failures: 2 })).toBe(0);
+    expect(sweepExitCode({ lists: 5, checked: 0, failures: 5 })).toBe(1);
+    expect(sweepExitCode({ lists: 5, checked: 1, failures: 4 })).toBe(0);
+    expect(sweepExitCode(null)).toBe(0);
   });
 });
 

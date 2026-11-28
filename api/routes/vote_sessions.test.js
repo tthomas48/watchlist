@@ -11,6 +11,7 @@ jest.mock('../vote_session_service', () => {
     findByCode: jest.fn(),
     startSession: jest.fn(),
     buildSessionResponse: jest.fn(),
+    resolveParticipant: jest.fn(),
     // Routes read tenant models through the service (service.models).
     models: {},
   };
@@ -63,7 +64,7 @@ async function invokeHandler(handler, req, res) {
 }
 
 describe('vote_sessions routes', () => {
-  it('registers vote session endpoints', () => {
+  it('registers vote session endpoints with rate-limit middleware', () => {
     const post = jest.fn();
     const get = jest.fn();
     const apiRouter = { post, get };
@@ -74,11 +75,13 @@ describe('vote_sessions routes', () => {
       playWatchable: jest.fn(),
     });
     expect(post).toHaveBeenCalledWith('/vote-sessions', expect.any(Function), expect.any(Function));
-    expect(get).toHaveBeenCalledWith('/vote-sessions/:code', expect.any(Function));
-    expect(get).toHaveBeenCalledWith('/vote-sessions/:code/img/:watchableId', expect.any(Function));
-    expect(post).toHaveBeenCalledWith('/vote-sessions/:code/join', expect.any(Function));
-    expect(post).toHaveBeenCalledWith('/vote-sessions/:code/start', expect.any(Function));
-    expect(post).toHaveBeenCalledWith('/vote-sessions/:code/vote', expect.any(Function));
+    // Open reads: [limiter, handler].
+    expect(get).toHaveBeenCalledWith('/vote-sessions/:code', expect.any(Function), expect.any(Function));
+    expect(get).toHaveBeenCalledWith('/vote-sessions/:code/img/:watchableId', expect.any(Function), expect.any(Function));
+    // Open mutations: [limiter, handler].
+    expect(post).toHaveBeenCalledWith('/vote-sessions/:code/join', expect.any(Function), expect.any(Function));
+    expect(post).toHaveBeenCalledWith('/vote-sessions/:code/start', expect.any(Function), expect.any(Function));
+    expect(post).toHaveBeenCalledWith('/vote-sessions/:code/vote', expect.any(Function), expect.any(Function));
     expect(post).toHaveBeenCalledWith('/vote-sessions/:code/cancel', expect.any(Function), expect.any(Function));
     expect(post).toHaveBeenCalledWith('/vote-sessions/:code/play-winner', expect.any(Function), expect.any(Function));
   });
@@ -92,10 +95,10 @@ describe('POST /vote-sessions/:code/start', () => {
     handlers = captureRoutes();
   });
 
-  it('returns 400 when participantId is missing', async () => {
+  it('returns 400 when participantId or participantToken is missing', async () => {
     const req = {
       params: { code: 'ABC123' },
-      body: {},
+      body: { participantId: 'p1' },
       account: { id: 1 },
       tenant: { models: { VoteParticipant: { findOne: jest.fn() } } },
     };
@@ -105,57 +108,137 @@ describe('POST /vote-sessions/:code/start', () => {
     await invokeHandler(handlers['/vote-sessions/:code/start'], req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ message: 'participantId is required' });
+    expect(res.json).toHaveBeenCalledWith({
+      message: 'participantId and participantToken are required',
+    });
   });
 
-  it('returns 403 when participant is not in session', async () => {
-    const participantModels = {
-      VoteParticipant: {
-        findOne: jest.fn().mockResolvedValue(null),
-      },
-    };
+  it('returns 403 when the participant token does not validate', async () => {
     const req = {
       params: { code: 'ABC123' },
-      body: { participantId: 'p1' },
+      body: { participantId: 'p1', participantToken: 'bogus' },
       account: { id: 1 },
-      tenant: { models: participantModels },
+      tenant: { models: {} },
     };
     const res = mockRes();
     serviceMocks.findByCode.mockResolvedValue({ id: 'session-1', code: 'ABC123' });
-    serviceMocks.models = participantModels;
+    const err = new Error('Invalid participant credentials');
+    err.status = 403;
+    serviceMocks.resolveParticipant.mockRejectedValue(err);
 
     await invokeHandler(handlers['/vote-sessions/:code/start'], req, res);
 
-    expect(participantModels.VoteParticipant.findOne).toHaveBeenCalledWith({
-      where: { id: 'p1', vote_session_id: 'session-1' },
-    });
+    expect(serviceMocks.resolveParticipant).toHaveBeenCalledWith({ id: 'session-1', code: 'ABC123' }, 'p1', 'bogus');
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ message: 'Participant not in this session' });
+    expect(res.json).toHaveBeenCalledWith({ message: 'Invalid participant credentials' });
   });
 
   it('starts session for a valid participant', async () => {
     const session = { id: 'session-1', code: 'ABC123', status: 'lobby' };
     const updated = { ...session, status: 'active' };
-    const participantModels = {
-      VoteParticipant: {
-        findOne: jest.fn().mockResolvedValue({ id: 'p1' }),
-      },
-    };
     const req = {
       params: { code: 'ABC123' },
-      body: { participantId: 'p1' },
+      body: { participantId: 'p1', participantToken: 'secret' },
       account: { id: 1 },
-      tenant: { models: participantModels },
+      tenant: { models: {} },
     };
     const res = mockRes();
     serviceMocks.findByCode.mockResolvedValue(session);
+    serviceMocks.resolveParticipant.mockResolvedValue({ id: 'p1' });
     serviceMocks.startSession.mockResolvedValue(updated);
     serviceMocks.buildSessionResponse.mockResolvedValue({ code: 'ABC123', status: 'active' });
-    serviceMocks.models = participantModels;
 
     await invokeHandler(handlers['/vote-sessions/:code/start'], req, res);
 
     expect(serviceMocks.startSession).toHaveBeenCalledWith(session);
     expect(res.json).toHaveBeenCalledWith({ code: 'ABC123', status: 'active' });
+  });
+});
+
+describe('POST /vote-sessions/:code/vote', () => {
+  let handlers;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    handlers = captureRoutes();
+  });
+
+  it('returns 400 when the participant secret is missing', async () => {
+    const req = {
+      params: { code: 'ABC123' },
+      body: { participantId: 'p1', vote: 'want' },
+      account: { id: 1 },
+      tenant: { models: {} },
+    };
+    const res = mockRes();
+    serviceMocks.findByCode.mockResolvedValue({ id: 'session-1', code: 'ABC123' });
+
+    await invokeHandler(handlers['/vote-sessions/:code/vote'], req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({
+      message: 'participantId, participantToken and vote are required',
+    });
+  });
+
+  it('passes the participant secret through to castVote', async () => {
+    const session = { id: 'session-1', code: 'ABC123', status: 'active' };
+    const req = {
+      params: { code: 'ABC123' },
+      body: {
+        participantId: 'p1', participantToken: 'secret', vote: 'want', watchableId: '7',
+      },
+      account: { id: 1 },
+      tenant: { models: {} },
+    };
+    const res = mockRes();
+    serviceMocks.findByCode.mockResolvedValue(session);
+    serviceMocks.resolveParticipant.mockResolvedValue({ id: 'p1' });
+    serviceMocks.castVote = jest.fn().mockResolvedValue(session);
+    serviceMocks.buildSessionResponse.mockResolvedValue({ code: 'ABC123' });
+
+    await invokeHandler(handlers['/vote-sessions/:code/vote'], req, res);
+
+    expect(serviceMocks.castVote).toHaveBeenCalledWith(session, {
+      participantId: 'p1',
+      participantToken: 'secret',
+      vote: 'want',
+      watchableId: 7,
+    });
+    expect(res.json).toHaveBeenCalledWith({ code: 'ABC123' });
+  });
+});
+
+describe('POST /vote-sessions/:code/join', () => {
+  let handlers;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    handlers = captureRoutes();
+  });
+
+  it('returns the single-use participantToken alongside participantId', async () => {
+    const req = {
+      params: { code: 'ABC123' },
+      body: { displayName: 'Alice' },
+      account: { id: 1 },
+      tenant: { models: {} },
+    };
+    const res = mockRes();
+    serviceMocks.findByCode.mockResolvedValue(null);
+    serviceMocks.buildSessionResponse.mockResolvedValue({ code: 'ABC123', status: 'lobby' });
+    serviceMocks.joinSession = jest.fn().mockResolvedValue({
+      participant: { id: 'p1' },
+      session: { id: 'session-1' },
+      participantToken: 'minted-secret',
+    });
+
+    await invokeHandler(handlers['/vote-sessions/:code/join'], req, res);
+
+    expect(serviceMocks.joinSession).toHaveBeenCalledWith('ABC123', 'Alice');
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      participantId: 'p1',
+      participantToken: 'minted-secret',
+    }));
   });
 });

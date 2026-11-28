@@ -3,6 +3,7 @@ const debug = require('debug')('watchlist:trakt-app');
 const { Op } = require('sequelize');
 const TraktClient = require('./traktclient');
 const { metaDb } = require('./meta_db');
+const ErrorWithStatus = require('../ErrorWithStatus');
 
 /**
  * Application-level Trakt client (phase 3 —
@@ -12,9 +13,12 @@ const { metaDb } = require('./meta_db');
  * Trakt tokens no longer exist anywhere. The token lives in AppConfig
  * (`scripts/trakt-app-auth.js` writes it); this wrapper:
  *
- *   - imports/refreshes it lazily (refresh once on 401, persist whatever the
- *     lib rotated; a failing refresh clears the stored token so the
- *     capabilities flag flips false and lookups degrade instead of crashing),
+ *   - imports/refreshes it lazily (refresh single-flighted — Trakt rotates
+ *     refresh tokens single-use — and memoized; a definitive grant
+ *     rejection clears the stored token so the capabilities flag flips
+ *     false and lookups degrade instead of crashing, while transient
+ *     failures keep the credential; re-running the auth script heals a
+ *     degraded live process),
  *   - fronts the read surface with the shared `TraktMetaCache`
  *     (cache-first; stale rows swept lazily on write),
  *   - funnels every outbound call through a simple token budget so N users
@@ -137,6 +141,23 @@ function isTraktUnauthorized(err) {
 }
 
 /**
+ * A definitive rejection from Trakt's token endpoint — the credential
+ * itself is dead (invalid_grant / invalid_client / a token-endpoint 401).
+ * Only these may ever clear the stored credential. Everything else
+ * (429, 5xx, DNS, socket, timeouts) is transient and must keep the rows so
+ * a valid credential survives an outage. Shapes come from the trakt.tv
+ * lib's `_exchange`: 400s rethrow as got HTTPError (err.response); token
+ * 401s rethrow as a plain Error built from the www-authenticate header;
+ * network faults have neither.
+ */
+function isDefinitiveGrantRejection(err) {
+  if (err && err.response) {
+    return err.response.statusCode === 400;
+  }
+  return /invalid_(?:grant|client|request)|error=/i.test(String(err?.message || ''));
+}
+
+/**
  * @returns {Promise<{accessToken: string|null, refreshToken: string|null,
  *   expiresAt: number|null}>}
  */
@@ -226,6 +247,17 @@ class TraktAppClient extends TraktClient {
     this.bucket = opts.bucket || createTokenBucket(opts.bucketOpts);
     this.ttlMs = { ...DEFAULT_TTL_MS, ...opts.ttlMs };
     this.ensureInFlight = null;
+    /**
+     * Token-layer state. `tokenLoaded` gates DB reads: once the in-memory
+     * bundle is imported it is the working copy, so concurrent refreshes
+     * cannot be clobbered by a stale re-import. After a definitive grant
+     * rejection it returns to re-read mode so a re-run of
+     * scripts/trakt-app-auth.js heals the live process without a restart.
+     */
+    this.tokenLoaded = false;
+    this.tokenConfigured = false;
+    /** @type {Promise<boolean>|null} */
+    this.refreshInFlight = null;
     /** @type {Map<string, Promise<unknown>>} cache-key → in-flight fetch */
     this.fetchInFlight = new Map();
   }
@@ -247,8 +279,15 @@ class TraktAppClient extends TraktClient {
   }
 
   async loadToken() {
+    if (this.tokenLoaded) {
+      return this.tokenConfigured;
+    }
     const config = await readAppTokenConfig();
     if (!config.accessToken) {
+      // No stored credential (never configured, or cleared after a
+      // definitive rejection). Stay in re-read mode: cheap enough in the
+      // degraded state, and a re-run of the auth script heals the process.
+      this.tokenConfigured = false;
       return false;
     }
     try {
@@ -257,38 +296,92 @@ class TraktAppClient extends TraktClient {
         refresh_token: config.refreshToken,
         expires: config.expiresAt,
       });
-      const exported = this.traktClient.export_token();
-      const unchanged = exported.access_token === config.accessToken
-        && exported.refresh_token === config.refreshToken
-        && (config.expiresAt == null || Number(exported.expires) === config.expiresAt);
-      if (!unchanged) {
-        await persistAppToken(exported);
-        debug('persisted rotated app token');
-      }
-      return true;
     } catch (e) {
-      debug(`app token import failed (${e.message}) — clearing stored token`);
-      await clearAppToken();
+      if (isDefinitiveGrantRejection(e)) {
+        debug(`app token rejected by Trakt (${e.message}) — clearing stored token`);
+        await clearAppToken();
+        this.tokenConfigured = false;
+        return false;
+      }
+      // Transient (429/5xx/DNS): keep the rows, retry on a later call.
+      debug(`app token import failed transiently (${e.message}) — will retry`);
       return false;
+    }
+    // Imported (the lib may have auto-refreshed an expired token): the
+    // in-memory bundle is now the working copy — never re-imported over.
+    this.tokenLoaded = true;
+    this.tokenConfigured = true;
+    await this.persistTokenBundle(config);
+    return true;
+  }
+
+  /**
+   * Persist the current lib bundle to AppConfig, skipping when it matches
+   * `previousConfig`. Never throws and NEVER clears: a locked SQLite after
+   * a successful Trakt rotation must not cost the credential — the
+   * rotation stays in memory, one immediate retry covers brief locks, and
+   * the stored rows simply go stale rather than being destroyed.
+   * @param {object|null} previousConfig pass null to force the write
+   */
+  async persistTokenBundle(previousConfig) {
+    const exported = this.traktClient.export_token();
+    if (previousConfig) {
+      const unchanged = exported.access_token === previousConfig.accessToken
+        && exported.refresh_token === previousConfig.refreshToken
+        && (previousConfig.expiresAt == null
+          || Number(exported.expires) === previousConfig.expiresAt);
+      if (unchanged) {
+        return;
+      }
+    }
+    try {
+      await persistAppToken(exported);
+      debug('persisted rotated app token');
+    } catch {
+      try {
+        await persistAppToken(exported);
+      } catch (e2) {
+        debug(`app token persist failed twice (${e2.message}) — keeping in-memory rotation`);
+      }
     }
   }
 
   /**
-   * Refresh-once on 401: rotate via the lib, persist the rotation, retry the
-   * call once. A failing refresh (revoked app) clears the stored token so
-   * `traktAppConfigured` flips false and lookups degrade rather than crash.
+   * Refresh-once on 401, single-flighted: Trakt rotates refresh tokens
+   * single-use, so concurrent 401s must share ONE refresh call — the loser
+   * would otherwise refresh with the just-consumed token. Losers await the
+   * winner and retry their call against the rotated bundle. Only a
+   * definitive grant rejection clears the stored credential; transient
+   * failures keep it (degraded mode, retried by later calls).
    */
-  async refreshAppToken() {
+  refreshAppToken() {
+    if (!this.refreshInFlight) {
+      this.refreshInFlight = this.doRefreshAppToken().finally(() => {
+        this.refreshInFlight = null;
+      });
+    }
+    return this.refreshInFlight;
+  }
+
+  async doRefreshAppToken() {
     try {
       await this.traktClient.refresh_token();
-      await persistAppToken(this.traktClient.export_token());
-      debug('app token refreshed');
-      return true;
     } catch (e) {
-      debug(`app token refresh failed (${e.message}) — clearing stored token`);
-      await clearAppToken();
+      if (isDefinitiveGrantRejection(e)) {
+        debug(`app token refresh rejected (${e.message}) — clearing stored token`);
+        await clearAppToken();
+        this.tokenConfigured = false;
+        // Back to re-read mode: re-running the auth script heals the
+        // live process without a restart.
+        this.tokenLoaded = false;
+        return false;
+      }
+      debug(`app token refresh failed transiently (${e.message}) — keeping stored token`);
       return false;
     }
+    this.tokenConfigured = true;
+    await this.persistTokenBundle(null);
+    return true;
   }
 
   async callWithRefreshRetry(call) {
@@ -449,17 +542,38 @@ function traktAppClient() {
   return singleton;
 }
 
+const unavailableMethods = ['searchText', 'searchByTraktId', 'getSeasons', 'getVideos', 'getImages'];
+
+/**
+ * Stand-in used when TRAKT_CLIENT_ID is unset: every use answers a clean
+ * 503 instead of a TypeError-turned-500, so a misconfigured deploy fails
+ * loudly but gracefully on the Trakt-dependent routes (search, add-item
+ * hydration, episode checks, trailers).
+ */
+function unavailableTraktAppClient() {
+  const unavailable = {};
+  unavailableMethods.forEach((name) => {
+    unavailable[name] = () => Promise.reject(
+      new ErrorWithStatus('Trakt is not configured — set TRAKT_CLIENT_ID', 503),
+    );
+  });
+  unavailable.traktAppUnavailable = true;
+  return unavailable;
+}
+
 module.exports = {
   TraktAppClient,
   createTokenBucket,
   canonicalJson,
   isTraktUnauthorized,
+  isDefinitiveGrantRejection,
   isTraktAppConfigured,
   readAppTokenConfig,
   persistAppToken,
   clearAppToken,
   configureTraktAppClient,
   traktAppClient,
+  unavailableTraktAppClient,
   APP_TOKEN_KEYS,
   APP_REDIRECT_URI,
   DEFAULT_TTL_MS,

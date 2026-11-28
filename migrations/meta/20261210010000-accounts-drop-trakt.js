@@ -6,16 +6,20 @@ module.exports = {
   // the only identity — every creation path has required one since phase 1.
   async up(queryInterface, Sequelize) {
     // Defensive gate: a NOT NULL constraint would fail mid-migration on a
-    // pre-phase-3 Trakt-login account without an email. Give the operator
-    // a fixable instruction instead of a cryptic SQLite error.
+    // pre-phase-3 Trakt-login account without an email. This runs at boot,
+    // before the new server can serve the email-change route — point the
+    // operator at fixes that work from this state.
     const [nullEmails] = await queryInterface.sequelize.query(
       'SELECT COUNT(*) AS c FROM Accounts WHERE email IS NULL',
       { type: Sequelize.QueryTypes.SELECT },
     );
     if (nullEmails.c > 0) {
       throw new Error(
-        'every account needs an email before the Trakt identity columns can be dropped — '
-        + 'sign in with the account and use POST /api/auth/account/email, then re-run',
+        'every account needs an email before the Trakt identity columns can be dropped ('
+        + `${nullEmails.c} account(s) have none). Fix before upgrading: boot the previous `
+        + 'release and use POST /api/auth/account/email, or set it directly in the '
+        + 'meta.sqlite database under your DATA_DIR (UPDATE Accounts SET email = ...). '
+        + 'Then re-run.',
       );
     }
     await queryInterface.removeIndex('Accounts', 'accounts_trakt_id_unique');

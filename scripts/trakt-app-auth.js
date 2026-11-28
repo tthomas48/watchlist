@@ -37,6 +37,9 @@ const {
 } = require('../api/trakt_app_client');
 
 const PORT = 17742;
+// The authorize URL is opened by a human; if nothing comes back in ten
+// minutes, fail loudly instead of hanging a terminal forever.
+const CALLBACK_TIMEOUT_MS = 10 * 60 * 1000;
 
 function fail(message) {
   console.error(`Trakt app auth failed: ${message}`);
@@ -45,15 +48,30 @@ function fail(message) {
 
 /**
  * Listen for the OAuth callback, exchange the code, persist the token.
+ * Rejects on: access denied by the user, a missing/invalid code (400), a
+ * token-exchange failure, or the overall timeout.
  * @returns {Promise<{expires: number|null}>}
  */
 function waitForCallback(trakt) {
+  /** Track the in-flight exchange so the timeout cannot leak it. */
+  let pendingExchange = null;
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, APP_REDIRECT_URI);
       if (url.pathname !== '/callback') {
         res.writeHead(404, { 'Content-Type': 'text/plain' });
         res.end('expected /callback\n');
+        return;
+      }
+      const error = url.searchParams.get('error');
+      if (error) {
+        // The user denied the authorization request in the browser.
+        const description = url.searchParams.get('error_description') || error;
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end(`Authorization denied: ${description}\n`);
+        reject(new Error(`authorization denied: ${description}`));
+        server.closeAllConnections?.();
+        server.close();
         return;
       }
       const code = url.searchParams.get('code');
@@ -63,7 +81,18 @@ function waitForCallback(trakt) {
         res.end('missing ?code\n');
         return;
       }
-      trakt.exchange_code(code, state)
+      try {
+        // exchange_code validates the CSRF state synchronously.
+        pendingExchange = trakt.exchange_code(code, state);
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end(`Token exchange failed: ${e.message}\n`);
+        reject(new Error(`token exchange failed: ${e.message}`));
+        server.closeAllConnections?.();
+        server.close();
+        return;
+      }
+      pendingExchange
         .then(async () => {
           const token = trakt.export_token();
           await persistAppToken(token);
@@ -82,12 +111,14 @@ function waitForCallback(trakt) {
           server.close();
         });
     });
+    const timeout = setTimeout(() => {
+      reject(new Error(`no OAuth callback within ${CALLBACK_TIMEOUT_MS / 60000} minutes`));
+      server.closeAllConnections?.();
+      server.close();
+    }, CALLBACK_TIMEOUT_MS);
     server.on('error', reject);
-    server.listen(PORT, 'localhost', (err) => {
-      if (err) {
-        reject(err);
-      }
-    });
+    server.on('close', () => clearTimeout(timeout));
+    server.listen(PORT, 'localhost');
   });
 }
 

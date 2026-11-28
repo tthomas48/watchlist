@@ -150,5 +150,37 @@ describe('api', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(Sentry.captureException).toHaveBeenCalledWith(err);
     });
+
+    describe('production gating (phase 4)', () => {
+      const savedEnv = process.env.NODE_ENV;
+
+      afterEach(() => {
+        process.env.NODE_ENV = savedEnv;
+      });
+
+      it('hides 5xx details and stacks in production', () => {
+        process.env.NODE_ENV = 'production';
+        jest.spyOn(Sentry, 'captureException').mockImplementation(() => {});
+        const api = new Api();
+        const res = { status: jest.fn(() => res), json: jest.fn(() => res), send: jest.fn(() => res) };
+        const err = new Error('sqlite path leak /var/data/tenants/3/watchlist.sqlite');
+        api.handleError(res, err);
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.json).toHaveBeenCalledWith({ message: 'Internal server error' });
+        expect(res.json.mock.calls[0][0].message).not.toContain('sqlite');
+        expect(res.send).not.toHaveBeenCalled();
+      });
+
+      it('keeps the intended message for client errors in production', () => {
+        process.env.NODE_ENV = 'production';
+        const api = new Api();
+        const res = { status: jest.fn(() => res), json: jest.fn(() => res), send: jest.fn(() => res) };
+        const err = new Error('type must be show or movie');
+        err.status = 400;
+        api.handleError(res, err);
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({ message: 'type must be show or movie' });
+      });
+    });
   });
 });

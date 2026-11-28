@@ -11,6 +11,15 @@ module.exports = {
     await queryInterface.removeColumn('Watchables', 'local');
     await queryInterface.removeColumn('Lists', 'trakt_list_id');
     await queryInterface.removeColumn('Notifications', 'trakt_list_id');
+    // Sequelize's SQLite removeColumn rebuilds the table from column defs
+    // only — plain indexes do not survive the rebuild. The Watchables
+    // list_id index is load-bearing for every list read and sweep job;
+    // re-create it (and mirror in down(), whose addColumns rebuild too).
+    // Unique indexes (e.g. the episodes composite) are unaffected because
+    // this migration never touches those tables.
+    await queryInterface.addIndex('Watchables', ['list_id'], {
+      name: 'watchables_list_id',
+    });
   },
 
   async down(queryInterface, Sequelize) {
@@ -33,6 +42,9 @@ module.exports = {
     await queryInterface.addColumn('Notifications', 'trakt_list_id', {
       type: Sequelize.STRING,
       allowNull: true,
+    });
+    await queryInterface.addIndex('Watchables', ['list_id'], {
+      name: 'watchables_list_id',
     });
   },
 };

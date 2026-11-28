@@ -1,6 +1,7 @@
 # Phase 4 — Hosted hardening: safe to expose to the internet
 
-Status: **Planned**. Depends on: [Phase 3](./PHASE3_TRAKT_READ_ONLY.md)
+Status: **Shipped** — implementation notes in [§9](#9-implementation-notes-shipped).
+Depends on: [Phase 3](./PHASE3_TRAKT_READ_ONLY.md)
 (earlier phases are functional, this makes them safe for open signup).
 
 **Goal:** everything needed to run a public instance with open signup:
@@ -133,3 +134,140 @@ the recovery path, so phase 4's job is hardening that one mechanism:
   abuse (rate limits, single-use, TTL, enumeration-safe).
 - Export downloads, and the zip's sqlite loads as a tenant DB with all rows.
 - Rate limits hold under scripted abuse (auth + vote + export).
+
+---
+
+## 9. Implementation notes (shipped)
+
+Everything in §1–§8 landed as written, with the deviations and decisions
+below (`pnpm test` 60 suites / 400 tests green, `pnpm run lint` clean).
+
+**Rate limits (§1):**
+
+- `api/rate_limit.js` grew named policy presets (`POLICIES`) plus
+  `perIpLimiter` / `perAccountLimiter` / `keyedLimiter` factories, and the
+  limiter exposes a synchronous `consume()` so `requireLogin` can apply the
+  per-account budget inline (consumed after account resolution, before any
+  tenant DB open) without breaking its all-awaited middleware shape.
+- **Vote read budget deviation:** the doc's flat 30/min for unauth vote
+  routes could not cover clients polling session state — the shipped
+  clients polled every 1s (60 req/min per client). The clients now poll
+  every **5s** (`VoteHost`/`VoteMobile`), mutations (join/start/vote) keep
+  the doc's 30/min per IP, and the session-read/poster routes get 60/min
+  per IP. Recorded here and in the route code.
+- Trakt-read sub-budget (30/min per account) is one limiter instance per
+  surface: `/trakt/search`, `/watchables/:id/check-episodes`, and the
+  list-level `/lists/:id/check-episodes`.
+- `POST /auth/device` gained the auth-surface IP limiter (§1's table
+  predates noticing it was unlimited; it mints sessions from an
+  unauthenticated request).
+
+**Security sweep (§2):**
+
+- **helmet** ships with `contentSecurityPolicy: false` (MUI/Emotion
+  injects inline `<style>` elements; a real nonce/hash-based CSP needs
+  Vite build + `index.html` plumbing first — tracked in `TODO.md`) and
+  with `frameguard: false`: the app is deliberately embeddable in
+  third-party iframes (Home Assistant panel — that is what the
+  `SameSite=None` cookie exists for), which helmet's default
+  `X-Frame-Options: SAMEORIGIN` would break. Revisit both with the
+  future CSP.
+- Session/proxy config extracted into testable `api/session_config.js`:
+  `maxAge` now sits at `cookie.maxAge` (the one-week rolling cookie is
+  finally in effect), `trust proxy` is gated on the new `TRUST_PROXY` env,
+  and cookie hardening applies in production **or** behind an explicit
+  proxy. `.env.example` documents `TRUST_PROXY`.
+- `handleError` in production returns `{ message }` only — the intended
+  message for 4xx, a generic line for 5xx; full detail (incl. stacks)
+  stays on non-production and the debug log.
+- Constant-time comparisons: every secret (login tokens, API tokens,
+  participant tokens, vote codes) is matched by an indexed DB lookup on
+  a sha256 hash / primary key — no user-controlled value is ever
+  compared in JS, so there is no early-exit comparison to make
+  timing-constant (`crypto.timingSafeEqual` has no call site by design;
+  this is documented at each lookup). Abuse resistance on the open
+  surface comes from the per-IP limiters.
+- `VoteCodeIndex` rows are destroyed on cancel (existing), swept lazily
+  on expiry access (existing), and now also swept when a read cancels an
+  expired session (`expireIfNeeded`) — but **kept after completion** so
+  phones can keep polling the winner until the 4h TTL sweeps them.
+
+**Login-link hardening (§3):**
+
+- `mailer.sendLoginNotificationEmail` fires (fire-and-forget) on every
+  link redemption — including `email_change` redemptions, which also
+  establish a session — and `sendEmailChangeNoticeEmail` notifies the
+  **old** address after an email change. Both are skipped when SMTP is
+  unset (local console installs) rather than spamming the log.
+- Expired `EmailTokens` are swept lazily (time-gated: at most one DELETE
+  per 10 minutes) from the issue and redeem paths; no timer.
+- Enumeration tests were sharpened to the property that actually matters:
+  the response must be a function of the request input only — register
+  was compared before/after the account exists for the same email.
+
+**Export (§4):**
+
+- **archiver is pinned to v7** — v8 is ESM-only and this backend is
+  CommonJS (`require('archiver')` fails outright on v8). Re-evaluate only
+  when the codebase itself moves to ESM.
+- `applyConnectionPragmas` (WAL + `busy_timeout=5000`) now runs on every
+  SQLite open — meta at boot and each tenant on open, via the shared
+  migration runner. This makes the overview's "WAL + busy_timeout cover
+  the sweep overlap" statement actually true (it previously was not
+  configured anywhere) and gives the export's
+  `PRAGMA wal_checkpoint(TRUNCATE)` something to do. The export test
+  proves the checkpoint by writing rows immediately before export and
+  loading the extracted sqlite.
+- Zip layout matches the phase-5 drop-in contract:
+  `watchlist.sqlite`, `img/local/…`, `img/people/…`, filename
+  `watchlist-export-YYYYMMDD.zip`; DEFLATE level 1 (JPEGs and sqlite gain
+  nothing from higher effort); missing image dirs are skipped (fresh
+  accounts); mid-stream errors destroy the connection and report to
+  Sentry (no JSON error is possible once headers are on the wire).
+- Frontend: Settings → Account gains a **Data → "Download my data"**
+  button (XHR-style fetch so the hourly 429 surfaces as a message
+  instead of navigating the tab to a JSON error body).
+- `export.json` was deferred (planning decision); it remains a cheap
+  follow-up in `api/routes/export.js` if wanted.
+
+**Admin (§5):**
+
+- `GET /api/admin/accounts` reports per-tenant `lists`/`watchables`
+  counts; accounts that never logged in (no tenant file) report zeros
+  without forcing their DB into existence. Disable/enable are
+  idempotent; **an admin cannot disable their own account** (there is no
+  re-enable path without an admin — the realistic single-admin lockout).
+- Disabling is enforced immediately everywhere it matters: every
+  authed request (requireLogin), bearer paths, the export route, and —
+  new in phase 4 — the open vote surface: `resolveVoteTenant` checks the
+  host account's status, so a disabled host's codes stop resolving like
+  unknown codes.
+
+**Deferred audit fixes (§6):**
+
+- The vote race fix is two-part: a module-level per-session write mutex
+  (`serializeSessionWrite`) **and** an under-lock re-read of the session
+  row in `castVote`/`startSession`. The mutex alone was not enough — the
+  routes construct a fresh service per request, and the stale instance
+  the caller held was itself the double-advance vector (a late voter
+  could tally against an already-advanced `current_watchable_id` and
+  push the same finalist twice).
+- Ballot stuffing: **participant tokens** (planning decision). Join
+  mints a 64-hex secret, stores only its sha256 (`token_hash` on
+  `VoteParticipants`, domain migration `20261211000000`, lazily applied
+  per tenant; nullable so pre-existing rows from in-flight sessions age
+  out via the 4h TTL instead of blocking the migration). Start/vote
+  validate by hashed lookup and reject 403. `VoteMobile` stores both
+  values in `sessionStorage` per code; a rejected secret falls back to
+  the join form (rejoining re-mints). The TV host apps never call
+  join/start/vote, so the change is contained to this repo's web client.
+- Email-change conflict responses now return the generic `ok` shape and
+  silently skip the link (closes the account-table probe).
+
+**Docs updated alongside:** `VOTING_SESSIONS.md` and
+`ANDROID_VOTING_HOST.md` (participant token in the join/start/vote
+bodies, 5s polling under the per-IP budgets), `BUSINESS_LOGIC.md`
+(open-join model now authenticated by participant tokens),
+`.env.example` (`TRUST_PROXY`), `TODO.md` (real-CSP follow-up).
+Pre-existing staleness in `VOTING_SESSIONS.md`'s create-session body
+(phase-2-era `trakt_list_id` fields) is left for phase 5's docs pass.

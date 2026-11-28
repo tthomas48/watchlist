@@ -1,5 +1,6 @@
 const debug = require('debug')('watchlist:auth');
 const fs = require('fs');
+const { Op } = require('sequelize');
 const { asyncHandler } = require('../route_helpers');
 const { isSafeReturnTo } = require('./return_to');
 const {
@@ -10,7 +11,9 @@ const {
 } = require('./account_tokens');
 const { parseBearerToken } = require('./require_auth');
 const mailer = require('./mailer');
-const { createRateLimiter } = require('../rate_limit');
+const {
+  perIpLimiter, keyedLimiter, perAccountLimiter, POLICIES, respondRateLimited,
+} = require('../rate_limit');
 const { metaDb } = require('../meta_db');
 const { tenantManager } = require('../tenants/manager');
 const paths = require('../paths');
@@ -36,6 +39,31 @@ function normalizeDisplayName(raw) {
   return String(raw || '').trim().slice(0, 64) || null;
 }
 
+const EMAIL_TOKEN_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
+let lastEmailTokenSweepAt = 0;
+
+/**
+ * Lazy sweep of expired EmailTokens (phase 4 §3) so the control-plane
+ * table stays small without a timer. Time-gated: the hot paths (issue +
+ * redeem) call it on every request but pay at most one DELETE per 10
+ * minutes.
+ * @param {{ force?: boolean }} [opts] tests force the sweep
+ */
+async function sweepExpiredEmailTokens({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && now - lastEmailTokenSweepAt < EMAIL_TOKEN_SWEEP_INTERVAL_MS) {
+    return;
+  }
+  lastEmailTokenSweepAt = now;
+  try {
+    await metaDb().models.EmailToken.destroy({
+      where: { expires_at: { [Op.lt]: new Date() } },
+    });
+  } catch (e) {
+    debug(`email token sweep failed: ${e.message}`);
+  }
+}
+
 function regenerateSession(req) {
   return new Promise((resolve, reject) => {
     req.session.regenerate((err) => (err ? reject(err) : resolve()));
@@ -54,6 +82,7 @@ function regenerateSession(req) {
  *   account email swaps.
  */
 async function issueLink(account, type = 'login', payload = null) {
+  await sweepExpiredEmailTokens();
   const token = generateLinkToken();
   const ttl = type === 'email_change' ? EMAIL_CHANGE_TTL_MS : LOGIN_LINK_TTL_MS;
   await metaDb().models.EmailToken.create({
@@ -81,6 +110,14 @@ async function issueLink(account, type = 'login', payload = null) {
  * `req.models` transitional alias).
  */
 class AuthProvider {
+  constructor() {
+    // One in-process bucket map for the whole authenticated API surface
+    // (phase 4 §1): 600/min per account, applied inside requireLogin
+    // after account resolution so every authed route is covered by
+    // construction.
+    this.apiLimiter = perAccountLimiter('API_ACCOUNT');
+  }
+
   /**
    * Express strips `this` when the method is passed as middleware.
    */
@@ -126,6 +163,14 @@ class AuthProvider {
         return;
       }
       req.account = account;
+      // Per-account budget on every authenticated request (phase 4 §1),
+      // consumed inline so the whole chain stays awaited; a flood is
+      // rejected before any tenant DB is opened.
+      const verdict = this.apiLimiter.consume(req);
+      if (!verdict.allowed) {
+        respondRateLimited(res, verdict, POLICIES.API_ACCOUNT.message);
+        return;
+      }
       req.tenant = await tenantManager().forAccount(account.id);
       // Transitional aliases until the phase-2 route rewrites.
       req.models = req.tenant.models;
@@ -142,17 +187,10 @@ class AuthProvider {
    */
   addRoutes(apiRouter) {
     const { models } = metaDb();
-    const ipLimiter = createRateLimiter({
-      windowMs: 5 * 60 * 1000,
-      max: 10,
-      message: 'Too many auth attempts from this address, try again shortly.',
-    });
-    const linkEmailLimiter = createRateLimiter({
-      windowMs: 60 * 60 * 1000,
-      max: 3,
-      keyFn: (req) => normalizeEmail(req.body?.email) || 'none',
-      message: 'Too many login links requested for this email, try again later.',
-    });
+    const ipLimiter = perIpLimiter('AUTH_IP');
+    const linkEmailLimiter = keyedLimiter('LINK_EMAIL', (req) => (
+      normalizeEmail(req.body?.email) || 'none'
+    ));
 
     apiRouter.get('/auth/status', (req, res) => {
       models.Account.count().then((count) => {
@@ -316,7 +354,13 @@ class AuthProvider {
 
     // Redeem a single-use link: verifies the email (first click), swaps the
     // address for email_change links, and establishes the session.
+    // Comparisons: the presented token is hashed (sha256) and matched by
+    // an indexed DB lookup — no user-controlled secret is ever compared
+    // in JS, so there is no early-exit comparison to make
+    // timing-constant (crypto.timingSafeEqual has no call site by
+    // design).
     apiRouter.get('/auth/link', ipLimiter, asyncHandler(async (req, res) => {
+      await sweepExpiredEmailTokens();
       const token = String(req.query.token || '');
       const row = token
         ? await models.EmailToken.findOne({ where: { token_hash: sha256Hex(token) } })
@@ -342,13 +386,28 @@ class AuthProvider {
       }
 
       if (row.type === 'email_change' && row.payload) {
+        const previousEmail = account.email;
         await account.update({
           email: String(row.payload).toLowerCase(),
           email_verified_at: new Date(),
         });
+        // Notice to the address being replaced (phase 4 §3 / overview
+        // decision 4): email is the recovery root, so a hijacked change
+        // must not silently take it over. Fire-and-forget; the mailer
+        // skips it when SMTP is unset (local console installs).
+        mailer.sendEmailChangeNoticeEmail(previousEmail).catch((e) => {
+          debug(`email-change notice failed for account ${account.id}: ${e.message}`);
+        });
       } else if (!account.email_verified_at) {
         await account.update({ email_verified_at: new Date() });
       }
+
+      // New-sign-in notification on every link redemption (phase 4 §3):
+      // the cheapest early warning that a mailbox has been compromised.
+      // Fire-and-forget; the mailer skips it when SMTP is unset.
+      mailer.sendLoginNotificationEmail(account).catch((e) => {
+        debug(`login notification failed for account ${account.id}: ${e.message}`);
+      });
 
       await regenerateSession(req);
       req.session.accountId = account.id;
@@ -361,7 +420,9 @@ class AuthProvider {
     // TV transitional (superseded by the phase-6 device flows): exchange a
     // per-account wl_ API token for a browser session. Session-only — no
     // passport anywhere (the Trakt OAuth login is deleted in phase 3).
-    apiRouter.post('/auth/device', asyncHandler(async (req, res) => {
+    // Rate-limited like the rest of the auth surface: it mints sessions
+    // from an unauthenticated request.
+    apiRouter.post('/auth/device', ipLimiter, asyncHandler(async (req, res) => {
       const raw = String(req.body?.token || '');
       const resolved = raw ? await findAccountByApiToken(raw) : null;
       if (!resolved) {
@@ -412,7 +473,11 @@ class AuthProvider {
       }
       const inUse = await models.Account.findOne({ where: { email } });
       if (inUse) {
-        res.status(400).json({ message: 'email is already in use' });
+        // Enumeration-safe (phase 4 §3): an authenticated caller must not
+        // be able to probe the account table through this route — the
+        // response is identical to the success case and the link is
+        // simply never sent.
+        res.json({ ok: true, pendingEmail: email });
         return;
       }
       await issueLink(req.account, 'email_change', email);
@@ -461,5 +526,6 @@ class AuthProvider {
 module.exports = AuthProvider;
 module.exports.normalizeEmail = normalizeEmail;
 module.exports.issueLink = issueLink;
+module.exports.sweepExpiredEmailTokens = sweepExpiredEmailTokens;
 module.exports.LOGIN_LINK_TTL_MS = LOGIN_LINK_TTL_MS;
 module.exports.EMAIL_CHANGE_TTL_MS = EMAIL_CHANGE_TTL_MS;
