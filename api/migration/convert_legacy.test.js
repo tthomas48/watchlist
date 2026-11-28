@@ -3,12 +3,15 @@ jest.mock('../auth/mailer', () => ({
   ...jest.requireActual('../auth/mailer'),
   sendLoginLinkEmail: jest.fn().mockResolvedValue({ delivered: false }),
 }));
+// Offline: the conversion's one-time list-name fetch uses the raw lib.
+jest.mock('trakt.tv', () => jest.fn());
 
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { convertLegacyInstall } = require('./convert_legacy');
+const TraktLib = require('trakt.tv');
+const { convertLegacyInstall, fetchTraktListNames } = require('./convert_legacy');
 const { createMetaDb } = require('../../models/meta');
 const {
   configureTenantManager,
@@ -115,7 +118,8 @@ describe('convertLegacyInstall', () => {
     const { models } = await tenantManager.forAccount(result.accountId);
     const lists = await models.List.findAll({ order: [['position', 'ASC']] });
     expect(lists.map((row) => row.name)).toEqual(['List 1', 'List 2']);
-    expect(lists.map((row) => row.trakt_list_id)).toEqual(['10', '20']);
+    // Phase 3: list provenance is gone — local ids are authoritative.
+    expect(lists.every((row) => row.trakt_list_id === undefined)).toBe(true);
 
     const watchables = await models.Watchable.findAll({ order: [['id', 'ASC']] });
     expect(watchables.map((row) => [row.id, row.list_id])).toEqual([
@@ -138,8 +142,12 @@ describe('convertLegacyInstall', () => {
       const account = await metaHandle.models.Account.findByPk(result.accountId);
       expect(account.role).toBe('admin');
       expect(account.email).toBe('owner@example.com');
-      expect(account.trakt_id).toBe('legacy-user-1');
-      expect(account.trakt_access_token).toBe('fake-access-token');
+      // Phase 3: no Trakt identity on the account — the legacy token
+      // stayed in the legacy DB, never persisted into the new system.
+      expect(account.trakt_id).toBeUndefined();
+      expect(account.trakt_username).toBeUndefined();
+      expect(account.trakt_access_token).toBeUndefined();
+      expect(account.trakt_refresh_token).toBeUndefined();
       const index = await metaHandle.models.VoteCodeIndex.findOne({
         where: { code: session.code },
       });
@@ -205,5 +213,39 @@ describe('convertLegacyInstall', () => {
       voteSessions: 1,
     });
     expect(await retryManager.forAccount(result.accountId)).toBeDefined();
+  });
+});
+
+describe('fetchTraktListNames', () => {
+  it('fetches names with the legacy token on the raw lib (phase 3)', async () => {
+    const instance = {
+      import_token: jest.fn().mockResolvedValue({}),
+      users: {
+        lists: {
+          get: jest.fn().mockResolvedValue([{ ids: { trakt: 10 }, name: 'Watchlist' }]),
+          collaborations: jest.fn().mockResolvedValue([{ ids: { trakt: 20 }, name: 'Shared' }]),
+        },
+      },
+    };
+    TraktLib.mockImplementationOnce(() => instance);
+
+    const names = await fetchTraktListNames({ access_token: 'legacy-token', trakt_id: 5 });
+
+    expect(instance.import_token).toHaveBeenCalledWith({ access_token: 'legacy-token' });
+    expect(instance.users.lists.get).toHaveBeenCalledWith({ username: '5' });
+    expect(instance.users.lists.collaborations).toHaveBeenCalledWith({ username: '5' });
+    expect(names.get('10')).toBe('Watchlist');
+    expect(names.get('20')).toBe('Shared');
+  });
+
+  it('degrades to an empty map without a legacy token or on failure', async () => {
+    expect(await fetchTraktListNames(null)).toEqual(new Map());
+    expect(await fetchTraktListNames({ access_token: null, trakt_id: 5 })).toEqual(new Map());
+
+    TraktLib.mockImplementationOnce(() => ({
+      import_token: jest.fn().mockRejectedValue(new Error('token expired')),
+      users: { lists: {} },
+    }));
+    expect(await fetchTraktListNames({ access_token: 'dead', trakt_id: 5 })).toEqual(new Map());
   });
 });

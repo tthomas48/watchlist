@@ -45,9 +45,11 @@ Copy [.env.example](.env.example) to `.env` for local runs or for the `docker ru
 - Create a Trakt.tv account and setup an oauth app on Trakt.tv
   https://trakt.tv/oauth/applications
 - Under Redirect URI add (put in the actual text there is no variable expansion supported):
-  [NGROK_DOMAIN]/api/auth/trakt/callback
-- Under CORS add:
-  [NGROK_DOMAIN]
+  http://localhost:17742/callback
+- CORS is not needed for the app-account flow.
+- Store the application account token once (Trakt is read-only metadata —
+  there is no user login with Trakt):
+  $ pnpm run trakt:app-auth
 
 
 ### Install Code

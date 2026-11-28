@@ -4,10 +4,15 @@ jest.mock('./mailer', () => ({
   sendLoginLinkEmail: jest.fn().mockResolvedValue({ delivered: false }),
 }));
 // The migrate route fetches Trakt list names; keep it entirely offline.
-jest.mock('../traktclient', () => jest.fn().mockImplementation(() => ({
-  importToken: jest.fn().mockResolvedValue(undefined),
-  getLists: jest.fn().mockResolvedValue([]),
-  getCollaborations: jest.fn().mockResolvedValue([]),
+// (Phase 3: the raw trakt.tv lib, used transiently with the legacy token.)
+jest.mock('trakt.tv', () => jest.fn().mockImplementation(() => ({
+  import_token: jest.fn().mockResolvedValue({}),
+  users: {
+    lists: {
+      get: jest.fn().mockResolvedValue([]),
+      collaborations: jest.fn().mockResolvedValue([]),
+    },
+  },
 })));
 
 const fs = require('fs');
@@ -143,8 +148,8 @@ beforeAll(async () => {
     dataDir: fixture.dataDir,
     migrationsDir: path.join(repoRoot, 'migrations'),
   });
-  provider = new AuthProvider({ traktProvider: null });
-  provider.configure({ use: jest.fn() });
+  provider = new AuthProvider();
+  provider.configure();
   const captured = makeRouter();
   routes = captured.routesByMethod;
   provider.addRoutes(captured.router);
@@ -178,19 +183,25 @@ beforeEach(async () => {
 });
 
 describe('configure / addRoutes', () => {
-  it('binds requireLogin and skips trakt routes without a traktProvider', async () => {
-    const app = { use: jest.fn() };
-    const fresh = new AuthProvider({ traktProvider: null });
-    fresh.configure(app);
-    expect(app.use).not.toHaveBeenCalled();
+  it('binds requireLogin and registers no Trakt login routes', async () => {
+    const fresh = new AuthProvider();
+    fresh.configure();
+    expect(typeof fresh.requireLogin).toBe('function');
 
     const captured = makeRouter();
     fresh.addRoutes(captured.router);
     expect(captured.router.get).toHaveBeenCalledWith('/auth/status', expect.any(Function));
-    expect(captured.router.get.mock.calls.map((call) => call[0])).not.toContain('/login');
+    const getPaths = captured.router.get.mock.calls.map((call) => call[0]);
+    // Phase 3: the Trakt OAuth login is gone entirely.
+    expect(getPaths).not.toContain('/login');
+    expect(getPaths).not.toContain('/auth/trakt');
+    expect(getPaths).not.toContain('/auth/trakt/callback');
     const postPaths = captured.router.post.mock.calls.map((call) => call[0]);
-    const deletePaths = captured.router.delete.mock.calls.map((call) => call[0]);
+    // The transitional TV token-to-session exchange survives (phase 6
+    // supersedes it).
+    expect(postPaths).toContain('/auth/device');
     expect(postPaths).toContain('/auth/setup');
+    const deletePaths = captured.router.delete.mock.calls.map((call) => call[0]);
     expect(deletePaths).toContain('/tokens/:id');
 
     // A detached method still works because configure() bound `this`.
@@ -436,7 +447,10 @@ describe('POST /auth/migrate', () => {
 
     const account = await models.Account.findOne({ where: { email: 'owner@example.com' } });
     expect(account.role).toBe('admin');
-    expect(account.trakt_id).toBe('legacy-user-1');
+    // Phase 3: a user has no Trakt identity in the system — the legacy
+    // token stayed in the legacy DB.
+    expect(account.trakt_id).toBeUndefined();
+    expect(account.trakt_access_token).toBeUndefined();
     const token = await models.EmailToken.findOne({ where: { account_id: account.id } });
     expect(token.type).toBe('login');
     expect(token.token_hash).toBe(sha256Hex(tokenFromMail()));
@@ -813,6 +827,60 @@ describe('API token routes', () => {
     const res = makeRes();
     await callRoute(routes.get['/tokens'], makeReq({ session: undefined }), res);
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('POST /auth/device', () => {
+  it('exchanges a wl_ token for a session (TV transitional, no passport)', async () => {
+    const account = await models.Account.create({ email: 'device@example.com' });
+    const rawToken = generateApiToken();
+    await models.ApiToken.create({
+      account_id: account.id, token_hash: sha256Hex(rawToken),
+    });
+    const regenerate = jest.fn((cb) => cb());
+    const req = makeReq({ body: { token: rawToken }, session: { regenerate } });
+    const res = makeRes();
+
+    await callRoute(routes.post['/auth/device'], req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+    expect(regenerate).toHaveBeenCalledTimes(1);
+    expect(req.session.accountId).toBe(account.id);
+    const row = await models.ApiToken.findOne({ where: { token_hash: sha256Hex(rawToken) } });
+    expect(row.last_used_at).not.toBeNull();
+  });
+
+  it('rejects an unknown token with 401', async () => {
+    const res = makeRes();
+    await callRoute(routes.post['/auth/device'], makeReq({
+      body: { token: generateApiToken() },
+    }), res);
+    expect(res.statusCode).toBe(401);
+    expect(res.body).toEqual({ ok: false });
+  });
+
+  it('rejects a disabled account with 403', async () => {
+    const account = await models.Account.create({
+      email: 'device-disabled@example.com', status: 'disabled',
+    });
+    const rawToken = generateApiToken();
+    await models.ApiToken.create({
+      account_id: account.id, token_hash: sha256Hex(rawToken),
+    });
+    const res = makeRes();
+    await callRoute(routes.post['/auth/device'], makeReq({
+      body: { token: rawToken },
+    }), res);
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ ok: false });
+  });
+
+  it('rejects an empty body without touching the DB', async () => {
+    const res = makeRes();
+    await callRoute(routes.post['/auth/device'], makeReq(), res);
+    expect(res.statusCode).toBe(401);
+    expect(res.body).toEqual({ ok: false });
   });
 });
 

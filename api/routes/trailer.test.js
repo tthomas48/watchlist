@@ -57,13 +57,12 @@ describe('trailer routes', () => {
     const res = await invokeGetHandler(apiRouter, '/watchables/:id/trailer', {
       params: { id: '1' },
       models: { Watchable: { findByPk: jest.fn().mockResolvedValue(watchable) } },
-      account: { trakt_access_token: 'tok' },
     });
     expect(res.body).toEqual({ trailerUrl: 'https://youtu.be/cached' });
     expect(watchable.save).not.toHaveBeenCalled();
   });
 
-  it('looks up Trakt videos and write-through persists', async () => {
+  it('looks up Trakt videos via the app client and write-through persists', async () => {
     const get = jest.fn();
     const apiRouter = { get };
     const getVideos = jest.fn().mockResolvedValue([
@@ -74,10 +73,7 @@ describe('trailer routes', () => {
         url: 'https://youtu.be/live',
       },
     ]);
-    const traktClient = {
-      importToken: jest.fn().mockResolvedValue(undefined),
-      getVideos,
-    };
+    const traktClient = { getVideos };
     mountTrailerRoutes(apiRouter, {
       authProvider: { requireLogin: (_r, _s, next) => next() },
       traktClient,
@@ -91,9 +87,7 @@ describe('trailer routes', () => {
     const res = await invokeGetHandler(apiRouter, '/watchables/:id/trailer', {
       params: { id: '9' },
       models: { Watchable: { findByPk: jest.fn().mockResolvedValue(watchable) } },
-      account: { trakt_access_token: 'tok' },
     });
-    expect(traktClient.importToken).toHaveBeenCalledWith('tok');
     expect(getVideos).toHaveBeenCalledWith('movie', '123');
     expect(watchable.trailer_url).toBe('https://youtu.be/live');
     expect(watchable.save).toHaveBeenCalled();
@@ -106,7 +100,6 @@ describe('trailer routes', () => {
     mountTrailerRoutes(apiRouter, {
       authProvider: { requireLogin: (_r, _s, next) => next() },
       traktClient: {
-        importToken: jest.fn().mockResolvedValue(undefined),
         getVideos: jest.fn().mockResolvedValue([]),
       },
     });
@@ -119,9 +112,30 @@ describe('trailer routes', () => {
     const res = await invokeGetHandler(apiRouter, '/watchables/:id/trailer', {
       params: { id: '2' },
       models: { Watchable: { findByPk: jest.fn().mockResolvedValue(watchable) } },
-      account: { trakt_access_token: 'tok' },
     });
     expect(res.body).toEqual({ trailerUrl: null });
     expect(watchable.save).not.toHaveBeenCalled();
+  });
+
+  it('returns null for watchables without a trakt id', async () => {
+    const get = jest.fn();
+    const apiRouter = { get };
+    const getVideos = jest.fn();
+    mountTrailerRoutes(apiRouter, {
+      authProvider: { requireLogin: (_r, _s, next) => next() },
+      traktClient: { getVideos },
+    });
+    const watchable = {
+      trailer_url: null,
+      media_type: 'movie',
+      trakt_id: null,
+      save: jest.fn(),
+    };
+    const res = await invokeGetHandler(apiRouter, '/watchables/:id/trailer', {
+      params: { id: '3' },
+      models: { Watchable: { findByPk: jest.fn().mockResolvedValue(watchable) } },
+    });
+    expect(res.body).toEqual({ trailerUrl: null });
+    expect(getVideos).not.toHaveBeenCalled();
   });
 });

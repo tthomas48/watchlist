@@ -18,7 +18,6 @@ const { configureMetaDb } = require('./api/meta_db');
 const { configureTenantManager, runPendingMigrations } = require('./api/tenants/manager');
 const { receiverRegistry } = require('./api/receivers/registry');
 const paths = require('./api/paths');
-const TraktOauthProvider = require('./api/auth/trakt_oauth_provider');
 const AuthProvider = require('./api/auth/auth_provider');
 const Api = require('./api/api');
 
@@ -70,9 +69,8 @@ class Server {
     }
     app.use(session(sessionSettings));
 
-    const traktProvider = new TraktOauthProvider();
-    const authProvider = new AuthProvider({ traktProvider });
-    authProvider.configure(app);
+    const authProvider = new AuthProvider();
+    authProvider.configure();
 
     const api = new Api(authProvider, receiverRegistry());
     const apiRouter = new express.Router();

@@ -3,20 +3,15 @@ import {
   Link as RouterLink, Navigate, useSearchParams,
 } from 'react-router-dom';
 import {
-  Alert, Button, Divider, Link, Paper, Stack, TextField, Typography,
+  Alert, Button, Link, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import Api from '../service/api';
 
-const traktLoginHref = (returnTo) => (
-  `${window.location.origin}/api/login?returnTo=${encodeURIComponent(returnTo)}`
-);
-
 function Login() {
   const [searchParams] = useSearchParams();
   const linkInvalid = searchParams.get('link') === 'invalid';
-  const returnTo = searchParams.get('returnTo') || '/';
 
   const statusQuery = useQuery({
     queryKey: ['auth-status'],
@@ -149,17 +144,6 @@ function Login() {
               <Link component={RouterLink} to="/register" variant="body2">
                 Need an account? Register
               </Link>
-              <Divider sx={{ width: '100%' }} />
-              <Typography variant="body2" color="text.secondary">
-                Or continue with Trakt
-              </Typography>
-              <Button
-                variant="outlined"
-                href={traktLoginHref(returnTo)}
-                fullWidth
-              >
-                Sign in with Trakt
-              </Button>
             </>
           )}
         </Stack>

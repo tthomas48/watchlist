@@ -25,9 +25,9 @@ module.exports = (sequelize, DataTypes) => {
   Watchable.init({
     title: DataTypes.STRING,
     sortable_title: DataTypes.STRING,
+    // External metadata ids (phase 3 keeps these — search, seasons,
+    // posters, rentals): trakt_id, imdb_id, tmdb_id.
     trakt_id: DataTypes.STRING,
-    trakt_list_id: DataTypes.STRING,
-    trakt_list_user_slug: DataTypes.STRING,
     list_id: DataTypes.INTEGER,
     justwatch_id: DataTypes.STRING,
     imdb_id: DataTypes.INTEGER,
@@ -38,7 +38,6 @@ module.exports = (sequelize, DataTypes) => {
     added_at: DataTypes.DATE,
     comment: DataTypes.TEXT,
     hidden: DataTypes.BOOLEAN,
-    local: DataTypes.BOOLEAN,
     web_url: DataTypes.STRING,
     homepage: DataTypes.STRING,
     streaming_service_id: DataTypes.STRING,

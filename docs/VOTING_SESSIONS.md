@@ -6,8 +6,8 @@ Jackbox-style voting for a Trakt playlist. Phones join via URL; the host (web or
 
 | Client | Auth |
 |--------|------|
-| Host (web) | Trakt OAuth session cookie |
-| Android host | `Authorization: Bearer <trakt_access_token>` |
+| Host (web) | session cookie (email-link / passkey login) |
+| Android host | `Authorization: Bearer <wl_ API token>` |
 | Phone voters | **None** — session `code` in the URL is the only gate |
 
 ## Create session

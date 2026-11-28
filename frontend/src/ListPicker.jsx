@@ -15,11 +15,9 @@ import Api from './service/api';
 
 /**
  * Local list picker (phase 2): lists are rows in the account's own DB.
- * The stored selection (watchlist.trakt_list localStorage, previously a
- * raw Trakt list object) migrates to the local list row — matched by
- * local id first, then by Trakt provenance (converted lists keep
- * trakt_list_id), else the first list. A ⋮ menu manages create / rename /
- * delete (delete is behind a confirm dialog).
+ * The stored selection (watchlist.trakt_list localStorage key) migrates to
+ * the local list row — matched by local id, else the first list. A ⋮ menu
+ * manages create / rename / delete (delete is behind a confirm dialog).
  */
 function ListPicker({ list, setList }) {
   const messageContext = useContext(MessageContext);
@@ -49,10 +47,7 @@ function ListPicker({ list, setList }) {
       }
       return;
     }
-    const byProvenance = list && list.ids?.trakt != null
-      ? lists.find((l) => String(l.trakt_list_id) === String(list.ids.trakt))
-      : null;
-    setList(byProvenance || lists[0]);
+    setList(lists[0]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data]);
 

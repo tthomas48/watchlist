@@ -127,7 +127,6 @@ beforeAll(async () => {
   ({ models } = tenant);
 
   traktClient = {
-    importToken: jest.fn().mockResolvedValue(undefined),
     searchByTraktId: jest.fn().mockResolvedValue([TRAKT_MOVIE]),
     getSeasons: jest.fn().mockResolvedValue([]),
   };
@@ -171,7 +170,6 @@ beforeEach(async () => {
   await models.Person.destroy({ where: {} });
   await fixture.meta.models.VoteCodeIndex.destroy({ where: {} });
 
-  traktClient.importToken.mockReset().mockResolvedValue(undefined);
   traktClient.searchByTraktId.mockReset().mockResolvedValue([TRAKT_MOVIE]);
   traktClient.getSeasons.mockReset().mockResolvedValue([]);
   posterHelper.posterUrlForCandidate.mockReset().mockResolvedValue(null);
@@ -356,7 +354,6 @@ describe('POST /lists/:id/items', () => {
       body: { type: 'movie', traktId: 42, personIds: [person.id] },
     });
     expect(res.statusCode).toBe(201);
-    expect(traktClient.importToken).toHaveBeenCalledWith(account.trakt_access_token);
     expect(traktClient.searchByTraktId).toHaveBeenCalledWith('movie', 42);
     expect(res.body.title).toBe('Test Movie');
     expect(res.body.recommenders.map((row) => row.id)).toEqual([person.id]);
@@ -447,7 +444,6 @@ describe('POST /lists/:id/check-episodes', () => {
       params: { id: String(list.id) },
     });
     expect(res.statusCode).toBe(200);
-    expect(traktClient.importToken).toHaveBeenCalledWith(account.trakt_access_token);
     expect(traktClient.getSeasons).toHaveBeenCalledWith('77');
     expect(res.body).toMatchObject({ checked: 1, newNotifications: 1, failures: 0 });
     expect(await models.Episode.count({ where: { watchable_id: show.id } })).toBe(2);

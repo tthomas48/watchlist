@@ -43,7 +43,7 @@ sequenceDiagram
 Host-only requests use:
 
 ```http
-Authorization: Bearer <trakt_access_token>
+Authorization: Bearer <wl_ API token>
 Content-Type: application/json
 ```
 
@@ -51,7 +51,7 @@ Endpoints that require auth: `POST /api/vote-sessions`, `POST /api/vote-sessions
 
 Polling (`GET /api/vote-sessions/:code`) and poster URLs require **no** auth.
 
-Optional: `POST /api/auth/device` with body `{ "token": "<trakt_access_token>" }` establishes a cookie session if other APIs need it. Bearer alone is sufficient for the voting host flow.
+Optional: `POST /api/auth/device` with body `{ "token": "<wl_ API token>" }` establishes a cookie session if other APIs need it. Bearer alone is sufficient for the voting host flow. (Tokens are minted per account from Settings → API tokens; there are no per-user Trakt tokens anymore.)
 
 ## Start Voting button — full flow
 

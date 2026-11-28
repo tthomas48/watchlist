@@ -61,7 +61,7 @@ async function findListOrFail(models, id) {
  * Local list CRUD + list items + on-demand episode checks
  * (docs/multitenant/PHASE2_LOCAL_LISTS.md §1). Reads are pure DB reads —
  * no Trakt call anywhere on the GET paths; Trakt is only touched to
- * hydrate an added item (search/metadata source during this phase).
+ * hydrate an added item, through the app-level read-only client (phase 3).
  *
  * @param {import('express').Router} apiRouter
  * @param {{
@@ -74,8 +74,8 @@ function mountListRoutes(apiRouter, deps) {
   const { authProvider, traktClient, createWatchable } = deps;
   const requireAuth = createRequireAuth(authProvider);
 
-  // The episode check service shares this client (the route performs the
-  // per-account token import before each check).
+  // The episode check service shares the app-level client (phase 3): the
+  // same registration the sweep script performs.
   configureEpisodeCheckService({ traktClient });
 
   apiRouter.get('/lists', requireAuth, jsonError(async (req, res) => {
@@ -261,7 +261,6 @@ function mountListRoutes(apiRouter, deps) {
       }
     }
 
-    await traktClient.importToken(req.account.trakt_access_token);
     const results = await traktClient.searchByTraktId(type, numericTraktId);
     const traktItem = Array.isArray(results) ? results[0] : null;
     if (!traktItem) {
@@ -296,7 +295,6 @@ function mountListRoutes(apiRouter, deps) {
   apiRouter.post('/lists/:id/check-episodes', requireAuth, jsonError(async (req, res) => {
     const id = listIdParam(req);
     await findListOrFail(req.models, id);
-    await traktClient.importToken(req.account.trakt_access_token);
     const out = await checkListEpisodes(req.models, id);
     res.json(out);
   }));

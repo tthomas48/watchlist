@@ -24,9 +24,6 @@ module.exports = (sequelize, DataTypes) => {
       allowNull: false,
       defaultValue: 0,
     },
-    // Provenance for lists converted from a legacy Trakt install (phase 1
-    // conversion script); routes use the local `id`.
-    trakt_list_id: DataTypes.STRING,
   }, {
     sequelize,
     modelName: 'List',

@@ -15,8 +15,8 @@ module.exports = (sequelize, DataTypes) => {
   }
   Notification.init({
     message: DataTypes.STRING,
-    trakt_list_id: DataTypes.STRING,
-    // Local list key (phase 2 makes it primary; conversion backfills it).
+    // Local list key (authoritative since phase 2; the trakt_list_id
+    // provenance column was dropped in phase 3).
     list_id: DataTypes.INTEGER,
   }, {
     sequelize,

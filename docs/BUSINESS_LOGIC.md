@@ -57,10 +57,10 @@ Related: [VOTING_SESSIONS.md](./VOTING_SESSIONS.md), [ANDROID_VOTING_HOST.md](./
 
 - Lists are rows in the account's own DB (`Lists`): create / rename / reorder / delete are local operations (`GET/POST/PATCH/DELETE /api/lists`). Deleting a list destroys its titles (with episodes and recommender joins), its notifications, and cancels its active vote sessions.
 - Watchlist JSON is served from the local DB (filtered/sorted rows) — **list reads never trigger network I/O**.
-- Trakt is the search/metadata source only: `POST /api/lists/:id/items` hydrates a title via `search.id` (extended full) and stores it locally, poster prefetched, genres → moods applied. Adding never writes to Trakt.
-- "New episodes" is an explicit, on-demand check: per-show (`POST /api/watchables/:id/check-episodes`) or per-list (`POST /api/lists/:id/check-episodes`, concurrency cap 5). Notifications: `New season.` when the remote max season grew beyond a non-empty local set, `New episodes.` when the latest season's episode count grew. Repeated checks are idempotent — the diff is closed by applying it, and a unique index on `Episodes(watchable_id, season, episode)` makes overlapping checks harmless.
-- Badge freshness is button-driven until phase 3's standalone sweep script ships — a deliberate transitional state, not a regression.
-- `syncStreamingServiceIds` and the MotN snapshot batch (cap 15) ride the list-level check.
+- Trakt is a read-only metadata service behind one application-level account (`api/trakt_app_client.js`, phase 3): `POST /api/lists/:id/items` hydrates a title via `search.id` (extended full) through the shared client — meta-cached, token-bucketed — and stores it locally, poster prefetched, genres → moods applied. Adding never writes to Trakt, and no per-user Trakt identity exists anywhere.
+- "New episodes" is an explicit check: per-show (`POST /api/watchables/:id/check-episodes`) or per-list (`POST /api/lists/:id/check-episodes`, concurrency cap 5). Notifications: `New season.` when the remote max season grew beyond a non-empty local set, `New episodes.` when the latest season's episode count grew. Repeated checks are idempotent — the diff is closed by applying it, and a unique index on `Episodes(watchable_id, season, episode)` makes overlapping checks harmless.
+- Badge freshness is automatic again (phase 3): the standalone sweep script (`pnpm run sweep:episodes`, externally scheduled — daily by design, no in-process timer) runs the same check for every account's every list, with `getSeasons` deduped through the shared `TraktMetaCache` (one Trakt fetch per distinct show across all tenants per day). The manual buttons remain as the no-schedule fallback.
+- `syncStreamingServiceIds` and the MotN snapshot batch (cap 15) ride the list-level check and the daily sweep.
 
 ## List sort
 

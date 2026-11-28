@@ -73,7 +73,6 @@ const baseItem = {
   web_url: 'https://example.com/watch',
   trailer_url: 'https://youtu.be/abc',
   comment: null,
-  local: false,
   trakt_id: 1,
   media_type: 'movie',
 };

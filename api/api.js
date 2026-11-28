@@ -5,16 +5,11 @@ const { PassThrough } = require('stream');
 const { pipeline } = require('stream/promises');
 const axios = require('axios');
 const Sentry = require('@sentry/node');
-const TraktClient = require('./traktclient');
 const {
   getTitle, getTraktId, getTraktIds, listedAtFromTraktItem,
 } = require('./helpers');
-const {
-  MAX_RECOMMENDATION_FETCH,
-  traktIdsFromRecommendationItems,
-  sortSearchResultsByRecommendationIds,
-} = require('./trakt_search_rank');
 const { getCapabilities } = require('./capabilities');
+const { traktAppClient } = require('./trakt_app_client');
 const { fetchShowStreaming } = require('./streaming_availability_client');
 const {
   parseUserStreamingAccess,
@@ -98,12 +93,11 @@ class Api {
   constructor(authProvider, receiverRegistry) {
     this.authProvider = authProvider;
     this.receivers = receiverRegistry;
-    // we would only expect this in tests
-    if (this.authProvider && this.authProvider.getClientId) {
-      this.traktClient = new TraktClient(
-        this.authProvider.getClientId(),
-        this.authProvider.getClientSecret(),
-      );
+    // App-level read-only Trakt client (phase 3): one shared application
+    // identity for every user — no per-user token import anywhere. Null
+    // when TRAKT_CLIENT_ID is unset (tests).
+    if (process.env.TRAKT_CLIENT_ID) {
+      this.traktClient = traktAppClient();
     }
   }
 
@@ -215,7 +209,7 @@ class Api {
     this.authProvider.addRoutes(apiRouter);
 
     apiRouter.get('/logout', (req, res) => {
-      // Clears both the native accountId and any passport session identity.
+      // Clears the native accountId session identity.
       req.session.destroy(() => {
         res.redirect('/');
       });
@@ -244,8 +238,8 @@ class Api {
       res.status(204).send();
     });
 
-    apiRouter.get('/capabilities', this.authProvider.requireLogin, (req, res) => {
-      res.json(getCapabilities());
+    apiRouter.get('/capabilities', this.authProvider.requireLogin, async (req, res) => {
+      res.json(await getCapabilities());
     });
 
     apiRouter.get('/streaming/availability', this.authProvider.requireLogin, async (req, res) => {
@@ -374,9 +368,10 @@ class Api {
         const limit = parseOptionalIntQuery(req.query.limit, { min: 1, max: 100 });
         const page = parseOptionalIntQuery(req.query.page, { min: 1, max: 1000 });
         const pagination = limit != null || page != null;
-        const preferRecommended = parseBoolQuery(req.query.preferRecommended, false);
 
-        await this.traktClient.importToken(req.account.trakt_access_token);
+        // Phase 3: the app-level client (shared identity, meta cache,
+        // outbound budget). Personalized recommendation boosting is gone —
+        // it was meaningless once Trakt became one shared read-only account.
         let results = await this.traktClient.searchText(q, type, {
           fields,
           limit,
@@ -392,43 +387,7 @@ class Api {
           results = results.data;
         }
 
-        let meta = { recommendationBoost: false, boostedCount: 0 };
-        if (preferRecommended) {
-          const types = type.split(',').map((s) => s.trim()).filter(Boolean);
-          const wantMovie = types.some((t) => t === 'movie');
-          const wantShow = types.some((t) => t === 'show');
-          const recIdSet = new Set();
-          if (wantMovie || wantShow) {
-            const fetches = [];
-            if (wantMovie) {
-              fetches.push(
-                this.traktClient.getRecommendationsMovies({ limit: MAX_RECOMMENDATION_FETCH }),
-              );
-            }
-            if (wantShow) {
-              fetches.push(
-                this.traktClient.getRecommendationsShows({ limit: MAX_RECOMMENDATION_FETCH }),
-              );
-            }
-            const recLists = await Promise.all(fetches);
-            let i = 0;
-            if (wantMovie) {
-              traktIdsFromRecommendationItems(recLists[i]).forEach((id) => recIdSet.add(id));
-              i += 1;
-            }
-            if (wantShow) {
-              traktIdsFromRecommendationItems(recLists[i]).forEach((id) => recIdSet.add(id));
-            }
-          }
-          const safeResults = Array.isArray(results) ? results : [];
-          const sorted = sortSearchResultsByRecommendationIds(safeResults, recIdSet, {
-            preferRequested: true,
-          });
-          results = sorted.results;
-          meta = sorted.meta;
-        }
-
-        res.json({ results, meta });
+        res.json({ results });
       } catch (e) {
         this.handleError(res, e);
       }
@@ -594,7 +553,6 @@ class Api {
           res.status(400).json({ message: 'episode checks only apply to shows' });
           return;
         }
-        await this.traktClient.importToken(req.account.trakt_access_token);
         const out = await checkWatchableEpisodes(req.models, watchable);
         res.json({
           checked: 1,
@@ -766,8 +724,6 @@ class Api {
           return;
         }
 
-        await this.traktClient.importToken(req.account.trakt_access_token);
-
         const idNum = Number(parseTraktIdParam(req.params.trakt_id));
         const type = normalizeTraktPosterMediaType(req.params.media_type);
 
@@ -835,7 +791,7 @@ class Api {
         models: req.models,
         watchableId,
         traktClient: this.traktClient,
-        account: req.account,
+        accountId: req.account.id,
       });
     });
 

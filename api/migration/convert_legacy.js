@@ -69,8 +69,12 @@ function safeJson(value, fallback = null) {
 
 /**
  * Fetch real list names one last time with the legacy user's stored Trakt
- * token. Returns a Map<trakt_list_id, name>; failures degrade to an empty
- * map (callers fall back to "List N").
+ * token. The token comes from the legacy DB file, is used transiently, and
+ * is never persisted into the new system (phase 3 deleted the account
+ * columns it used to land in). Implemented directly on the raw trakt.tv
+ * lib because the shared TraktClient's list methods are gone. Returns a
+ * Map<trakt_list_id, name>; failures degrade to an empty map (callers fall
+ * back to "List N").
  * @param {object|null} legacyUser
  */
 async function fetchTraktListNames(legacyUser) {
@@ -80,12 +84,12 @@ async function fetchTraktListNames(legacyUser) {
   }
   try {
     // eslint-disable-next-line global-require
-    const TraktClient = require('../traktclient');
-    const client = new TraktClient(process.env.TRAKT_CLIENT_ID);
-    await client.importToken(legacyUser.access_token);
+    const Trakt = require('trakt.tv');
+    const client = new Trakt({ client_id: process.env.TRAKT_CLIENT_ID });
+    await client.import_token({ access_token: legacyUser.access_token });
     const [lists, collaborations] = [
-      await client.getLists(String(legacyUser.trakt_id)),
-      await client.getCollaborations(String(legacyUser.trakt_id)),
+      await client.users.lists.get({ username: String(legacyUser.trakt_id) }),
+      await client.users.lists.collaborations({ username: String(legacyUser.trakt_id) }),
     ];
     lists.concat(collaborations).forEach((list) => {
       if (list?.ids?.trakt != null) {
@@ -209,16 +213,12 @@ async function convertLegacyInstall({
       debug('legacy DB has multiple Users rows; converting only the first');
     }
 
-    // 3. Account (admin). Carry the legacy Trakt identity + tokens so the
-    //    transitional phase-2 search/hydration flows keep working.
+    // 3. Account (admin). Email is the only identity (phase 3): the legacy
+    //    Trakt token stays in the legacy DB — the new system never stores it.
     state.account = await metaModels.Account.create({
       email: normalizedEmail,
       display_name: legacyUser.name || null,
       role: 'admin',
-      trakt_id: legacyUser.trakt_id != null ? String(legacyUser.trakt_id) : null,
-      trakt_username: legacyUser.username || null,
-      trakt_access_token: legacyUser.access_token || null,
-      trakt_refresh_token: legacyUser.refresh_token || null,
     });
 
     // 4. Tenant DB (runs the domain migration chain lazily).
@@ -249,7 +249,6 @@ async function convertLegacyInstall({
       const list = await models.List.create({
         name: traktNameMap.get(traktListId) || `List ${position + 1}`,
         position,
-        trakt_list_id: traktListId,
       });
       traktListIdToListId.set(traktListId, list.id);
       position += 1;
@@ -287,8 +286,6 @@ async function convertLegacyInstall({
         title: w.title,
         sortable_title: w.sortable_title,
         trakt_id: w.trakt_id,
-        trakt_list_id: w.trakt_list_id,
-        trakt_list_user_slug: w.trakt_list_user_slug,
         list_id: mapListId(w.trakt_list_id),
         justwatch_id: w.justwatch_id,
         imdb_id: w.imdb_id,
@@ -299,7 +296,6 @@ async function convertLegacyInstall({
         added_at: w.added_at,
         comment: w.comment,
         hidden: w.hidden,
-        local: w.local,
         web_url: w.web_url,
         homepage: w.homepage,
         streaming_service_id: w.streaming_service_id,
@@ -345,7 +341,6 @@ async function convertLegacyInstall({
     const notifications = await selectAll(legacy, 'SELECT * FROM Notifications ORDER BY id');
     for (const n of notifications) {
       await models.Notification.create({
-        trakt_list_id: n.trakt_list_id,
         list_id: mapListId(n.trakt_list_id),
         watchable_id: n.watchable_id,
         message: n.message,

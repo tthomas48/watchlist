@@ -31,6 +31,9 @@ async function resolveVoteTenant(req) {
 function mountVoteSessionRoutes(apiRouter, deps) {
   const {
     authProvider,
+    // App-level Trakt client (phase 3): poster backfills on open-join
+    // routes use the shared identity, never a per-user token.
+    traktClient = null,
     playWatchable,
   } = deps;
   const requireAuth = createRequireAuth(authProvider);
@@ -162,6 +165,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
       await serveWatchablePoster(res, {
         models: service.models,
         watchableId: req.params.watchableId,
+        traktClient,
         accountId,
       });
     }),

@@ -15,9 +15,12 @@ module.exports = (sequelize, DataTypes) => {
     }
   }
   Account.init({
-    // Nullable: trakt-transition accounts add one later; there are no
-    // passwords anywhere in this system.
-    email: DataTypes.STRING,
+    // Email is the only identity (phase 3): the transitional Trakt fields
+    // are gone, and there are no passwords anywhere in this system.
+    email: {
+      type: DataTypes.STRING,
+      allowNull: false,
+    },
     display_name: DataTypes.STRING,
     email_verified_at: DataTypes.DATE,
     role: {
@@ -30,11 +33,6 @@ module.exports = (sequelize, DataTypes) => {
       allowNull: false,
       defaultValue: 'active',
     },
-    // Transitional per-user Trakt fields — dropped in phase 3.
-    trakt_id: DataTypes.STRING,
-    trakt_username: DataTypes.STRING,
-    trakt_access_token: DataTypes.STRING,
-    trakt_refresh_token: DataTypes.STRING,
   }, {
     sequelize,
     modelName: 'Account',

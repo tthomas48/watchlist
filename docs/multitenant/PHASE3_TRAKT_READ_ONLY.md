@@ -1,6 +1,7 @@
 # Phase 3 — Trakt read-only: one app-level client, per-user Trakt deleted
 
-Status: **Planned**. Depends on: [Phase 2](./PHASE2_LOCAL_LISTS.md).
+Status: **Shipped** — implementation notes in [§8](#8-implementation-notes-shipped).
+Depends on: [Phase 2](./PHASE2_LOCAL_LISTS.md).
 
 **Goal:** the server talks to Trakt through **one application-level account**
 whose token lives in `AppConfig`, and every per-user Trakt concept is deleted:
@@ -172,3 +173,105 @@ is a two-step checklist for one operator, not a migration matrix:
 - Token rotation by the trakt.tv lib is persisted on the refresh path; if
   refresh fails repeatedly (revoked app), capabilities flag flips false and
   lookups degrade rather than crash.
+
+---
+
+## 8. Implementation notes (shipped)
+
+Everything in §1–§7 landed as written, with the deviations below (`pnpm test`
+55 suites / 324 tests green, `pnpm run lint` clean).
+
+**App client (§1):**
+
+- `TraktAppClient extends TraktClient` (same plugins/options), exported as a
+  `configureTraktAppClient()` / `traktAppClient()` singleton following the
+  `configureMetaDb` / `configureTenantManager` pattern — the Api wiring, the
+  sweep, and the tests all resolve through it. `ensureToken()` is memoized
+  per in-flight batch; `import_token`'s auto-refresh rotation is persisted
+  only when it actually changed (no redundant AppConfig writes per call).
+- **In-flight coalescing added to `cached()`**: concurrent misses on the same
+  cache key share one outbound promise. Without it the sweep's two
+  concurrent list workers could race the cache write and fetch the same
+  show twice — the cross-tenant dedup claim in §3 is only true *with*
+  coalescing. (Verified by a dedicated test: two racing `getSeasons` → one
+  underlying call.)
+- The 401-refresh-once path detects `got`'s `err.response.statusCode === 401`
+  (got 11 under trakt.tv 8.2), refreshes via the lib's `refresh_token()`,
+  persists `export_token()`, retries once; a failing refresh clears the
+  stored rows so `traktAppConfigured` flips false and the original 401
+  re-throws (public endpoints keep working — degraded, not crashed).
+- **Technical note:** the trakt.tv lib only attaches `Authorization` on
+  `auth: true` endpoints, and the entire remaining read surface
+  (search/text, search/id, seasons/summary, the `_call` videos path) is
+  public — so the token currently rides along as terms/posture signal +
+  capabilities flag, kept healthy for any future authenticated endpoint.
+  `TraktClient` gained an optional `redirect_uri` constructor param so the
+  app client's refresh grant matches the auth script's flow.
+- `getImages` goes through the token bucket but not the meta cache (the
+  content-addressed `img/trakt/` disk cache is the stronger cache), per §1.
+- The outbound budget is a classic refill bucket: capacity 300,
+  150/min (2.5/s), waiters queued FIFO on an unref'd timer, never failed.
+
+**Auth & identity (§4):**
+
+- `passport`, `passport-trakt`, `passport-access-token`, and the unused
+  `connect-ensure-login` dependencies are removed. `POST /api/auth/device`
+  moved into `AuthProvider` rewritten **without passport**:
+  `session.regenerate()` + `req.session.accountId` — the same identity
+  `resolveAccount` already reads first. `resolveAccount`'s dead `req.user`
+  branch is gone; any pre-phase-3 passport session just re-logins via
+  emailed link.
+- The meta migration refuses to run while any account has a NULL email
+  (a pre-phase-3 Trakt-login account without one) with a fixable
+  instruction instead of a mid-migration SQLite failure. The one real
+  install's account has a verified email, so it is a two-step runbook
+  exactly as §5 says.
+- **Deliberate deviations (approved):**
+  1. `Notifications.trakt_list_id` (dead since phase 2) and
+     `Accounts.trakt_username` are dropped in the same migrations as §4's
+     list — the acceptance criterion "no `trakt_list_id` outside `trakt_id`
+     on `Watchables`" reads as intending them.
+  2. The legacy conversion wizard **keeps** its real-list-name fetch:
+     `fetchTraktListNames` is implemented directly on the raw trakt.tv lib
+     (the shared client's list methods are deleted per §4). The legacy
+     token is read from the legacy DB, used transiently, and never
+     persisted — email is the only identity the conversion creates.
+- The client method cull also removed the unused `getEpisode` and
+  `importToken` (not in the §1 surface; the app client talks to the raw
+  lib's `import_token`/`export_token` for the full token bundle). The
+  `/api/trakt/search` response simplified to `{ results }` — the UI never
+  read `meta`, and the `preferRecommended` "AddItem UI toggle" never
+  shipped (the frontend never sent the param), so that deletion was
+  API-only.
+
+**Sweep (§3):**
+
+- `runEpisodeSweep()` registers the app client with the episode check
+  service itself (the web process's `mountListRoutes` registration uses the
+  same singleton), builds the (account, list) job list first (one tenant
+  open per account), then runs jobs with a concurrent-list cap of 2. A
+  tenant that cannot open is a **counted failure**, never a sweep abort.
+- `scripts/episode-sweep.js` is a thin wrapper over
+  `runSweepProcess({ dataDir, meta })` (injectable meta handle, mirroring
+  `convertLegacyInstall`); it prints the one-line summary and exits
+  non-zero only on fatal boot errors — per-list/per-show failures stay
+  inside the summary. Also exposed as `pnpm run sweep:episodes`.
+- The exit-code test poisons the dataDir with an `ENOTDIR` path rather
+  than the sqlite file: a broken sqlite *storage path* hangs the pool
+  silently (the process drains and exits 0), which would not exercise the
+  rejection path at all.
+
+**Frontend:** the notifications query gained `refetchInterval: 60_000`;
+`ViewOnTraktButton` now gates on `!item.trakt_id` (the `local` column is
+gone, and "no trakt id" is the actual no-link case); `ListPicker`'s
+Trakt-provenance localStorage fallback is removed (local-id match → first
+list); the `watchlist.trakt_list` **localStorage key name stays** (renaming
+would break stored selections).
+
+**Docs:** `docs/BUSINESS_LOGIC.md`'s badge-freshness bullet now describes
+the sweep; `docs/ANDROID_VOTING_HOST.md` / `docs/VOTING_SESSIONS.md` no
+longer tell TV clients to send a (nonexistent) Trakt token as Bearer —
+`wl_` API tokens only; `.env.example` and the README "Account setup"
+document the `http://localhost:17742/callback` redirect URI and
+`pnpm run trakt:app-auth`. Compose/cron recipes stay with phase 5 as
+planned.

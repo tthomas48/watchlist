@@ -100,21 +100,18 @@ async function streamDefaultPoster(res, watchableId, accountId) {
  * @param {object} opts
  * @param {object} opts.models tenant models
  * @param {string|number} opts.watchableId
- * @param {import('./traktclient')|null} [opts.traktClient]
- * @param {object|null} [opts.account] Account row (control plane); its
- *   transitional trakt token enables remote poster fetches
- * @param {number|string|null} [opts.accountId] account id when no Account
- *   row is at hand (open vote-join poster route)
+ * @param {import('./traktclient')|null} [opts.traktClient] app-level Trakt
+ *   client (phase 3); null falls back to the placeholder poster
+ * @param {number|string|null} [opts.accountId] owning account id (local
+ *   poster directory scoping)
  */
 async function serveWatchablePoster(res, {
   models,
   watchableId,
   traktClient = null,
-  account = null,
   accountId = null,
 }) {
-  const ownerId = accountId ?? account?.id;
-  const traktToken = account?.trakt_access_token;
+  const ownerId = accountId;
   const fullPath = localPosterPath(watchableId, ownerId);
   try {
     if (fs.existsSync(fullPath) && !localPosterIsDefaultPlaceholder(fullPath)) {
@@ -139,12 +136,10 @@ async function serveWatchablePoster(res, {
       return;
     }
 
-    if (!traktClient || !traktToken) {
+    if (!traktClient) {
       await streamDefaultPoster(res, watchableId, ownerId);
       return;
     }
-
-    await traktClient.importToken(traktToken);
 
     let posterUrl = watchable.image ? normalizePosterValue(watchable.image) : null;
     if (!posterUrl && watchable.trakt_id && watchable.media_type) {

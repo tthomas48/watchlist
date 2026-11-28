@@ -419,7 +419,6 @@ const AddItem = ({ list }) => {
         throw new Error('Select a list first');
       }
       const watchable = {
-        local: true,
         title,
         list_id: list.id,
         noautoadvance: true,

@@ -74,38 +74,17 @@ async function issueLink(account, type = 'login', payload = null) {
 
 /**
  * Passwordless auth provider: single-use email login links + per-account API
- * tokens, with a transitional Trakt OAuth provider (phase 3 removes it).
- * `requireLogin` resolves the account from the session or an `wl_` bearer
- * token, rejects disabled accounts, and attaches `req.account` plus
- * `req.tenant` (with the `req.models` transitional alias).
+ * tokens. The transitional Trakt OAuth login is gone (phase 3): a user has
+ * no Trakt identity anywhere in the system. `requireLogin` resolves the
+ * account from the session or an `wl_` bearer token, rejects disabled
+ * accounts, and attaches `req.account` plus `req.tenant` (with the
+ * `req.models` transitional alias).
  */
 class AuthProvider {
   /**
-   * @param {{ traktProvider?: object|null }} [opts]
+   * Express strips `this` when the method is passed as middleware.
    */
-  constructor({ traktProvider = null } = {}) {
-    this.traktProvider = traktProvider;
-  }
-
-  // Transitional: Api builds its TraktClient from these (phase 3 removes).
-  getClientId() {
-    return process.env.TRAKT_CLIENT_ID;
-  }
-
-  getClientSecret() {
-    return process.env.TRAKT_CLIENT_SECRET;
-  }
-
-  /**
-   * @param {import('express').Express} app
-   */
-  configure(app) {
-    if (this.traktProvider) {
-      // passport initialize/session + the transitional Trakt strategy;
-      // sessions serialize on the Account id.
-      this.traktProvider.configure(app);
-    }
-    // Express strips `this` when the method is passed as middleware.
+  configure() {
     this.requireLogin = this.requireLogin.bind(this);
   }
 
@@ -116,11 +95,6 @@ class AuthProvider {
   async resolveAccount(req) {
     if (req.session?.accountId) {
       return metaDb().models.Account.findByPk(req.session.accountId);
-    }
-    // Passport session (transitional Trakt login + POST /auth/device):
-    // deserializeUser puts the Account on req.user.
-    if (req.user?.id) {
-      return req.user;
     }
     const token = parseBearerToken(req);
     if (!token) {
@@ -167,11 +141,6 @@ class AuthProvider {
    * @param {import('express').Router} apiRouter
    */
   addRoutes(apiRouter) {
-    if (this.traktProvider) {
-      // GET /login, /auth/trakt(\/callback), POST /auth/device (transitional)
-      this.traktProvider.addRoutes(apiRouter);
-    }
-
     const { models } = metaDb();
     const ipLimiter = createRateLimiter({
       windowMs: 5 * 60 * 1000,
@@ -387,6 +356,27 @@ class AuthProvider {
         ? req.query.returnTo
         : '/';
       res.redirect(returnTo);
+    }));
+
+    // TV transitional (superseded by the phase-6 device flows): exchange a
+    // per-account wl_ API token for a browser session. Session-only — no
+    // passport anywhere (the Trakt OAuth login is deleted in phase 3).
+    apiRouter.post('/auth/device', asyncHandler(async (req, res) => {
+      const raw = String(req.body?.token || '');
+      const resolved = raw ? await findAccountByApiToken(raw) : null;
+      if (!resolved) {
+        res.status(401).json({ ok: false });
+        return;
+      }
+      if (resolved.account.status === 'disabled') {
+        res.status(403).json({ ok: false });
+        return;
+      }
+      await resolved.tokenRow.update({ last_used_at: new Date() });
+      // Regenerate first (session fixation), then establish the session.
+      await regenerateSession(req);
+      req.session.accountId = resolved.account.id;
+      res.json({ ok: true });
     }));
 
     apiRouter.get('/auth/me', this.requireLogin, (req, res) => {

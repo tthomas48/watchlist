@@ -63,6 +63,9 @@ function Watchlist() {
   const notificationsRequest = useQuery({
     queryKey: ['notifications', list],
     queryFn: async () => api.getNotifications(list),
+    // Phase 3: the daily sweep creates badges without any user action —
+    // poll so they surface on their own.
+    refetchInterval: 60_000,
   });
 
   const saveWatchableMutation = useMutation({
