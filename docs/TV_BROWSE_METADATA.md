@@ -76,7 +76,9 @@ Browse JSON exposes additive `streaming` summary (not raw `streaming_options_jso
 - Recommenders: [PEOPLE_RECOMMENDERS.md](./PEOPLE_RECOMMENDERS.md)
 - `trailer_url`: [TRAILERS.md](./TRAILERS.md)
 
-Automation (if any) uses these same main routes with session or Bearer `AUTOMATION_*` auth where already wired — not a parallel API family.
+TV / script clients use these same main routes with a session cookie or
+`Authorization: Bearer wl_…` (per-account API tokens) — not a parallel API
+family. See [TV_CLIENT_AUTH.md](./TV_CLIENT_AUTH.md).
 
 ### Vote serialize (camelCase)
 

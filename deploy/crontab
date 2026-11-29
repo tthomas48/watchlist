@@ -1,0 +1,4 @@
+# Daily episode sweep (phase 3 / phase 5). Runs inside the compose
+# `sweep` sidecar via supercronic. Non-zero exit fails the container so
+# the orchestrator's restart/alerting can notice.
+0 4 * * * node scripts/episode-sweep.js

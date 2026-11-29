@@ -61,8 +61,28 @@ Related: [VOTING_SESSIONS.md](./VOTING_SESSIONS.md), [ANDROID_VOTING_HOST.md](./
 - Watchlist JSON is served from the local DB (filtered/sorted rows) — **list reads never trigger network I/O**.
 - Trakt is a read-only metadata service behind one application-level account (`api/trakt_app_client.js`, phase 3): `POST /api/lists/:id/items` hydrates a title via `search.id` (extended full) through the shared client — meta-cached, token-bucketed — and stores it locally, poster prefetched, genres → moods applied. Adding never writes to Trakt, and no per-user Trakt identity exists anywhere.
 - "New episodes" is an explicit check: per-show (`POST /api/watchables/:id/check-episodes`) or per-list (`POST /api/lists/:id/check-episodes`, concurrency cap 5). Notifications: `New season.` when the remote max season grew beyond a non-empty local set, `New episodes.` when the latest season's episode count grew. Repeated checks are idempotent — the diff is closed by applying it, and a unique index on `Episodes(watchable_id, season, episode)` makes overlapping checks harmless.
-- Badge freshness is automatic again (phase 3): the standalone sweep script (`pnpm run sweep:episodes`, externally scheduled — daily by design, no in-process timer) runs the same check for every account's every list, with `getSeasons` deduped through the shared `TraktMetaCache` (one Trakt fetch per distinct show across all tenants per day). The manual buttons remain as the no-schedule fallback.
+- Badge freshness is automatic again (phase 3): the standalone sweep script (`pnpm run sweep:episodes`, externally scheduled — daily by design, no in-process timer) runs the same check for every account's every list, with `getSeasons` deduped through the shared `TraktMetaCache` (one Trakt fetch per distinct show across all tenants per day). Hosted compose schedules it via the `sweep` sidecar ([compose.hosted.yml](../compose.hosted.yml)); local crontab example is in the README. The in-app **Check for new episodes** button remains the no-schedule fallback.
 - `syncStreamingServiceIds` and the MotN snapshot batch (cap 15) ride the list-level check and the daily sweep.
+
+## Settings and receivers (per account)
+
+- Settings, moods/genres prefs, streaming-access profile, and Google TV /
+  ADB receivers live in the **tenant** DB — they never cross accounts.
+- A hosted server cannot reach a home-LAN TV: receivers are only useful when
+  the Node process shares a network path to the device (typical local
+  self-host with `--network=host`).
+
+## Device / API tokens
+
+- TV clients authenticate with long-lived `wl_…` bearer tokens minted by the
+  phase-6 device flows or Settings → API tokens. See
+  [TV_CLIENT_AUTH.md](./TV_CLIENT_AUTH.md).
+- Tokens are labeled (often with the device name), listed in Settings, and
+  soft-revoked (`revoked_at`). `DELETE /api/tokens/current` lets a device
+  sign itself out.
+- Web sessions are separate (cookie after email link or passkey).
+  `POST /api/auth/device` only exchanges an existing `wl_` token for a
+  session (embedded web) — it does not accept Trakt credentials.
 
 ## List sort
 

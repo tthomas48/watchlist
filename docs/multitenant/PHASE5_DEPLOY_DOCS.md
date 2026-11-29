@@ -1,6 +1,6 @@
 # Phase 5 — Deploy & docs: local quickstart and hosted runbook
 
-Status: **Planned**. Depends on: [Phase 4](./PHASE4_HOSTED_HARDENING.md),
+Status: **Shipped**. Depends on: [Phase 4](./PHASE4_HOSTED_HARDENING.md),
 and phase 6 for the TV-client sections.
 
 **Goal:** ship the two deployment stories cleanly, and bring the repo's docs

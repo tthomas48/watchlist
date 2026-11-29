@@ -1,0 +1,15 @@
+# Example reverse proxy for a hosted Watchlist instance
+# (docs/multitenant/PHASE5_DEPLOY_DOCS.md §2).
+#
+# Caddy terminates TLS (automatic Let's Encrypt) and forwards to the
+# compose `app` service. The app must set TRUST_PROXY=1 so rate limits
+# and Secure cookies see the real client IP.
+#
+# Usage (next to compose.hosted.yml):
+#   caddy run --config deploy/Caddyfile.example
+# Or add a `caddy` service that mounts this file.
+
+watchlist.example.com {
+	encode gzip
+	reverse_proxy app:8000
+}
