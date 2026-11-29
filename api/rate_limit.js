@@ -148,6 +148,30 @@ const POLICIES = {
     max: 1,
     message: 'Data export can be requested once per hour.',
   },
+  // Phase 6 device login-start (code+QR): per-IP budget.
+  DEVICE_START_IP: {
+    windowMs: 60 * 60 * 1000,
+    max: 10,
+    message: 'Too many device login attempts from this address, try again later.',
+  },
+  // Phase 6 device login-request: per-IP (10/hour) stacks with per-email.
+  DEVICE_REQUEST_IP: {
+    windowMs: 60 * 60 * 1000,
+    max: 10,
+    message: 'Too many device login attempts from this address, try again later.',
+  },
+  // Phase 6 device login-request: per-email (3/hour).
+  DEVICE_REQUEST_EMAIL: {
+    windowMs: 60 * 60 * 1000,
+    max: 3,
+    message: 'Too many device login emails for this address, try again later.',
+  },
+  // Phase 6 device poll: clients poll every 5s; budget guards floods.
+  DEVICE_POLL_IP: {
+    windowMs: 60 * 1000,
+    max: 60,
+    message: 'Too many device poll requests from this address, slow down.',
+  },
 };
 
 /** Bucket key for account-scoped policies. */

@@ -28,6 +28,7 @@ import MessageContextWrapper from './context/MessageContext';
 import { WatchableEditProvider, useWatchableEdit } from './WatchableEditDialog';
 import { WatchableDetailProvider, useWatchableDetail } from './WatchableDetailDialog';
 import { defaultBrowseFilters } from './browseFilters';
+import PasskeyPrompt from './PasskeyPrompt';
 
 function AppTitle() {
   const { closeEdit } = useWatchableEdit();
@@ -350,6 +351,7 @@ function App() {
             </Grid>
           </Grid>
         </Box>
+        <PasskeyPrompt />
       </WatchableDetailProvider>
       </StreamingSettingsProvider>
       </MessageContextWrapper>

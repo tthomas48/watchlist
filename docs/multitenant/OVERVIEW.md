@@ -1,6 +1,6 @@
 # Multi-tenant Watchlist — plan overview
 
-Status: Phases 1–4 **shipped**; phases 5–7 planned. Written 2026-11-27.
+Status: Phases 1–4, 6, and 7 **shipped**; phase 5 planned. Written 2026-11-27.
 
 This is the master plan for making Watchlist a service that can be **hosted
 externally for multiple users** while remaining **self-hostable locally**, with
@@ -14,8 +14,8 @@ live next to this file:
 | 3 — Trakt read-only | [PHASE3_TRAKT_READ_ONLY.md](./PHASE3_TRAKT_READ_ONLY.md) | App-level Trakt client, metadata cache, daily episode sweep script, delete per-user Trakt entirely — **shipped** |
 | 4 — Hosted hardening | [PHASE4_HOSTED_HARDENING.md](./PHASE4_HOSTED_HARDENING.md) | Rate limits, security sweep, login-link hardening, export/download, admin basics — **shipped** |
 | 5 — Deploy & docs | [PHASE5_DEPLOY_DOCS.md](./PHASE5_DEPLOY_DOCS.md) | Hosted/local compose, SMTP setup, README split, TV app docs |
-| 6 — Device login | [PHASE6_DEVICE_LOGIN.md](./PHASE6_DEVICE_LOGIN.md) | TV/device activation: code+QR flow and email magic-link flow, account creation from device, client-agnostic protocol (Android TV / Roku / Apple TV) |
-| 7 — Passkeys | [PHASE7_PASSKEYS.md](./PHASE7_PASSKEYS.md) | WebAuthn passkey login as the primary web auth; email links stay as the always-available fallback |
+| 6 — Device login | [PHASE6_DEVICE_LOGIN.md](./PHASE6_DEVICE_LOGIN.md) | TV/device activation: code+QR flow and email magic-link flow, account creation from device, client-agnostic protocol (Android TV / Roku / Apple TV) — **shipped** |
+| 7 — Passkeys | [PHASE7_PASSKEYS.md](./PHASE7_PASSKEYS.md) | WebAuthn passkey login as the primary web auth; email links stay as the always-available fallback — **shipped** |
 
 Strict dependency: **1 → 2 → 3 → 4 → 5**. Phases 6 and 7 depend only on
 phase 1 and can be built in parallel with 2–3; both must land before phase 5's

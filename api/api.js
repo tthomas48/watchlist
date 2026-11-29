@@ -40,6 +40,7 @@ const mountVoteSessionRoutes = require('./routes/vote_sessions');
 const mountListRoutes = require('./routes/lists');
 const mountExportRoutes = require('./routes/export');
 const mountAdminRoutes = require('./routes/admin');
+const mountDeviceRoutes = require('./routes/device');
 const { perAccountLimiter } = require('./rate_limit');
 const mountRogerEbertRoutes = require('./routes/rogerebert');
 const mountTrailerRoutes = require('./routes/trailer');
@@ -901,6 +902,9 @@ class Api {
     // Phase 4: per-account data export and the minimal admin surface.
     mountExportRoutes(apiRouter, { authProvider: this.authProvider });
     mountAdminRoutes(apiRouter, { authProvider: this.authProvider });
+
+    // Phase 6: TV/device activation (code+QR and email magic-link).
+    mountDeviceRoutes(apiRouter, { authProvider: this.authProvider });
 
     return apiRouter;
   }

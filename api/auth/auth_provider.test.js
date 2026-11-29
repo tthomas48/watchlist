@@ -19,6 +19,7 @@ jest.mock('trakt.tv', () => jest.fn().mockImplementation(() => ({
 
 const fs = require('fs');
 const path = require('path');
+const { Sequelize } = require('sequelize');
 const mailer = require('./mailer');
 const AuthProvider = require('./auth_provider');
 const { sha256Hex, generateApiToken } = require('./account_tokens');
@@ -425,10 +426,35 @@ describe('GET /auth/status', () => {
   });
 
   it('reports legacyInstall when a legacy DB sits at the default path', async () => {
-    fs.writeFileSync(legacyPath(), '');
+    const legacy = await createLegacyDb(legacyPath());
+    await legacy.close();
     const res = makeRes();
     await callRoute(routes.get['/auth/status'], makeReq(), res);
     expect(res.body).toEqual({ setupRequired: true, legacyInstall: true });
+  });
+
+  it('ignores a stray non-legacy file at the default path', async () => {
+    // Phase 5: the pre-fix `start` script's sequelize-cli step left
+    // exactly this on every fresh install — a watchlist.sqlite with the
+    // modern schema (no Users table). A file merely existing must not
+    // flip the first-run wizard into conversion mode; corrupt/garbage
+    // files and copies that aren't legacy DBs must not either.
+    const modern = new Sequelize({ dialect: 'sqlite', storage: legacyPath(), logging: false });
+    await modern.query('CREATE TABLE Lists (id INTEGER PRIMARY KEY)');
+    await modern.close();
+    let res = makeRes();
+    await callRoute(routes.get['/auth/status'], makeReq(), res);
+    expect(res.body).toEqual({ setupRequired: true, legacyInstall: false });
+
+    fs.writeFileSync(legacyPath(), 'definitely not a sqlite database');
+    res = makeRes();
+    await callRoute(routes.get['/auth/status'], makeReq(), res);
+    expect(res.body).toEqual({ setupRequired: true, legacyInstall: false });
+
+    fs.writeFileSync(legacyPath(), '');
+    res = makeRes();
+    await callRoute(routes.get['/auth/status'], makeReq(), res);
+    expect(res.body).toEqual({ setupRequired: true, legacyInstall: false });
   });
 
   it('never reports legacyInstall after an account exists', async () => {

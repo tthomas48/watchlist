@@ -131,10 +131,81 @@ async function sendEmailChangeNoticeEmail(oldEmail) {
   });
 }
 
+/**
+ * Device/TV sign-in email (phase 6 flow B): opens the activation page
+ * after proving mailbox control. Console-logged when SMTP is unset.
+ * @param {{ email: string, deviceName?: string }} opts
+ * @param {string} linkUrl
+ */
+async function sendDeviceLoginEmail({ email, deviceName }, linkUrl) {
+  const name = deviceName || 'a device';
+  return sendMail({
+    to: String(email),
+    subject: `Sign in to Watchlist on ${name}`,
+    text: [
+      `Sign in to Watchlist on ${name} by opening this link:`,
+      '',
+      linkUrl,
+      '',
+      'The link is single-use and expires soon. If you did not request it, you can ignore this email.',
+    ].join('\n'),
+  });
+}
+
+/**
+ * Optional confirmation after a device is approved (phase 6 §5).
+ * Skipped when SMTP is unset (local console installs).
+ * @param {{ email?: string|null }} account
+ * @param {string} deviceName
+ */
+async function sendDeviceApprovedNoticeEmail(account, deviceName) {
+  if (!process.env.SMTP_HOST) {
+    debug(`SMTP unset — skipping device-approved notice (to=${account.email})`);
+    return { delivered: false, skipped: true };
+  }
+  return sendMail({
+    to: String(account.email),
+    subject: `New device signed in: ${deviceName}`,
+    text: [
+      `A device named "${deviceName}" was just approved for your Watchlist account.`,
+      '',
+      'If this was you, no action is needed.',
+      'If this was not you, revoke the token under Settings → API tokens.',
+    ].join('\n'),
+  });
+}
+
+/**
+ * Passkey revoked due to counter regression (possible clone).
+ * Skipped when SMTP is unset.
+ * @param {{ email?: string|null }} account
+ * @param {string} [passkeyName]
+ */
+async function sendPasskeyRevokedEmail(account, passkeyName) {
+  if (!process.env.SMTP_HOST) {
+    debug(`SMTP unset — skipping passkey-revoked notice (to=${account.email})`);
+    return { delivered: false, skipped: true };
+  }
+  const label = passkeyName || 'A passkey';
+  return sendMail({
+    to: String(account.email),
+    subject: 'A Watchlist passkey was revoked',
+    text: [
+      `${label} on your Watchlist account was revoked because it looked like a cloned authenticator.`,
+      '',
+      'You can still sign in with an email link, then add a new passkey under Settings.',
+      'If you did not expect this, secure your mailbox and review your account.',
+    ].join('\n'),
+  });
+}
+
 module.exports = {
   appUrl,
   sendMail,
   sendLoginLinkEmail,
   sendLoginNotificationEmail,
   sendEmailChangeNoticeEmail,
+  sendDeviceLoginEmail,
+  sendDeviceApprovedNoticeEmail,
+  sendPasskeyRevokedEmail,
 };

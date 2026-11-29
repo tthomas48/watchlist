@@ -14,9 +14,11 @@ module.exports = (sequelize, DataTypes) => {
     }
   }
   EmailToken.init({
+    // Null for type='device' until the link is redeemed (phase 6): the
+    // account is created on click, not when the TV requests the email.
     account_id: {
       type: DataTypes.INTEGER,
-      allowNull: false,
+      allowNull: true,
     },
     // sha256 hex of the opaque token handed to the user; the raw value is
     // never stored.

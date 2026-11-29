@@ -28,6 +28,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const sqlite3 = require('sqlite3');
 const debug = require('debug')('watchlist:migration');
 const { Sequelize } = require('sequelize');
 const { createMetaDb } = require('../../models/meta');
@@ -42,6 +43,41 @@ const META_MIGRATIONS_DIR = path.join(repoRoot, 'migrations', 'meta');
 /** Server-resolved default for a legacy DB (never client-supplied). */
 function defaultLegacyDbPath() {
   return process.env.SQLITE_STORAGE || path.join(paths.dataDir(), 'watchlist.sqlite');
+}
+
+/**
+ * Cheap read-only check that a file at the default legacy path really is
+ * one. The conversion needs a legacy `Users` table, so a stray
+ * `watchlist.sqlite` — an interrupted copy, or the schema-only file the
+ * pre-phase-5 `sequelize-cli db:migrate` start step used to leave on every
+ * fresh install — must not flip the first-run wizard into conversion mode.
+ * Never rejects: unreadable/corrupt files are simply not legacy; the
+ * fresh-account path stays reachable and the CLI's `--legacy-db` covers
+ * odd cases.
+ * @param {string} dbPath
+ * @returns {Promise<boolean>}
+ */
+function looksLikeLegacyDb(dbPath) {
+  return new Promise((resolve) => {
+    try {
+      const db = new sqlite3.Database(dbPath, sqlite3.OPEN_READONLY, (openErr) => {
+        if (openErr) {
+          resolve(false);
+          return;
+        }
+        db.get(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'Users'",
+          (queryErr, row) => {
+            db.close();
+            resolve(!queryErr && Boolean(row));
+          },
+        );
+      });
+    } catch (e) {
+      debug(`legacy detection failed for ${dbPath}: ${e.message}`);
+      resolve(false);
+    }
+  });
 }
 
 /** @param {unknown} raw @returns {string|null} normalized email or null when invalid */
@@ -541,6 +577,7 @@ async function convertLegacyInstall({
 module.exports = {
   convertLegacyInstall,
   defaultLegacyDbPath,
+  looksLikeLegacyDb,
   normalizeEmail,
   fetchTraktListNames,
 };

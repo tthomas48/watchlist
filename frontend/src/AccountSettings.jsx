@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, IconButton, List, ListItem, ListItemText, Paper, Stack, TextField,
   Typography,
 } from '@mui/material';
@@ -15,7 +15,9 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadIcon from '@mui/icons-material/Download';
 import VpnKeyIcon from '@mui/icons-material/VpnKey';
+import FingerprintIcon from '@mui/icons-material/Fingerprint';
 import LogoutIcon from '@mui/icons-material/Logout';
+import { startRegistration } from '@simplewebauthn/browser';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 
@@ -75,11 +77,16 @@ function AccountSettings({ onClose, embedded }) {
     queryKey: ['api-tokens'],
     queryFn: async () => Api.getTokens(),
   });
+  const passkeysQuery = useQuery({
+    queryKey: ['passkeys'],
+    queryFn: async () => Api.getPasskeys(),
+  });
 
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
   const [createdToken, setCreatedToken] = useState(null);
   const [copyState, setCopyState] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [passkeyPending, setPasskeyPending] = useState(false);
 
   const emailForm = useForm({ defaultValues: { email: '' } });
   const tokenForm = useForm({ defaultValues: { label: '' } });
@@ -121,9 +128,55 @@ function AccountSettings({ onClose, embedded }) {
     onError: (e) => sendMessage(e.message, 'error'),
   });
 
+  const revokePasskeyMutation = useMutation({
+    mutationFn: async (id) => Api.revokePasskey(id),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['passkeys'] });
+      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+      if (res?.lastPasskey) {
+        sendMessage(
+          'That was your last passkey — you\'ll receive login links until you add another.',
+          'info',
+        );
+      }
+    },
+    onError: (e) => sendMessage(e.message, 'error'),
+  });
+
   const handleRevoke = (token) => {
     if (window.confirm(`Revoke "${token.label}"? Clients using it will immediately stop working.`)) {
       revokeMutation.mutate(token.id);
+    }
+  };
+
+  const handleRevokePasskey = (passkey) => {
+    const count = Array.isArray(passkeysQuery.data) ? passkeysQuery.data.length : 0;
+    const note = count <= 1
+      ? ' This is your last passkey — you\'ll receive login links until you add another.'
+      : '';
+    if (window.confirm(`Revoke "${passkey.name}"?${note}`)) {
+      revokePasskeyMutation.mutate(passkey.id);
+    }
+  };
+
+  const handleAddPasskey = async () => {
+    setPasskeyPending(true);
+    try {
+      const options = await Api.passkeyRegisterOptions();
+      const credential = await startRegistration({ optionsJSON: options });
+      await Api.passkeyRegister({ credential });
+      queryClient.invalidateQueries({ queryKey: ['passkeys'] });
+      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+      sendMessage('Passkey added.', 'success');
+    } catch (e) {
+      const name = e?.name || '';
+      if (name === 'NotAllowedError' || name === 'AbortError') {
+        sendMessage('Passkey registration was cancelled.', 'info');
+      } else {
+        sendMessage(e.message || 'Could not add passkey', 'error');
+      }
+    } finally {
+      setPasskeyPending(false);
     }
   };
 
@@ -190,6 +243,7 @@ function AccountSettings({ onClose, embedded }) {
 
   const account = accountQuery.data;
   const tokens = Array.isArray(tokensQuery.data) ? tokensQuery.data : [];
+  const passkeys = Array.isArray(passkeysQuery.data) ? passkeysQuery.data : [];
 
   return (
     <Paper
@@ -242,6 +296,73 @@ function AccountSettings({ onClose, embedded }) {
               </Button>
             </Stack>
           </form>
+        </Box>
+        <Divider />
+        <Box>
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="center"
+            spacing={1}
+          >
+            <Typography variant="subtitle1">Passkeys</Typography>
+            <Button
+              startIcon={<FingerprintIcon />}
+              disabled={passkeyPending}
+              onClick={handleAddPasskey}
+            >
+              {passkeyPending ? 'Waiting…' : 'Add passkey'}
+            </Button>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+            Day-to-day web sign-in. Email links stay available as a backup.
+          </Typography>
+          {passkeysQuery.isLoading && (
+            <Typography variant="body2" color="text.secondary">Loading…</Typography>
+          )}
+          {passkeysQuery.isError && (
+            <Alert severity="error">
+              {passkeysQuery.error?.message || 'Could not load passkeys'}
+            </Alert>
+          )}
+          {!passkeysQuery.isLoading && !passkeysQuery.isError && passkeys.length === 0 && (
+            <Typography variant="body2" color="text.secondary">
+              No passkeys yet — add one to skip email links next time.
+            </Typography>
+          )}
+          {passkeys.length > 0 && (
+            <List dense disablePadding>
+              {passkeys.map((passkey) => (
+                <ListItem
+                  key={passkey.id}
+                  secondaryAction={(
+                    <IconButton
+                      edge="end"
+                      aria-label={`revoke ${passkey.name}`}
+                      onClick={() => handleRevokePasskey(passkey)}
+                    >
+                      <DeleteOutlinedIcon />
+                    </IconButton>
+                  )}
+                >
+                  <ListItemText
+                    primary={(
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <span>{passkey.name}</span>
+                        {passkey.backedUp ? (
+                          <Chip size="small" label="Synced" variant="outlined" />
+                        ) : (
+                          <Chip size="small" label="Security key" variant="outlined" />
+                        )}
+                      </Stack>
+                    )}
+                    secondary={`Added ${formatTimestamp(passkey.createdAt) || 'unknown'}`
+                      + ` · Last used ${passkey.lastUsedAt ? formatTimestamp(passkey.lastUsedAt) : 'never'}`}
+                  />
+                </ListItem>
+              ))}
+            </List>
+          )}
         </Box>
         <Divider />
         <Box>

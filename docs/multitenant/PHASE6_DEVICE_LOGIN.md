@@ -1,6 +1,6 @@
 # Phase 6 — Device login: TV clients, activation codes, email magic links
 
-Status: **Planned**. Depends on: [Phase 1](./PHASE1_FOUNDATION.md) (ApiTokens,
+Status: **Shipped**. Depends on: [Phase 1](./PHASE1_FOUNDATION.md) (ApiTokens,
 EmailTokens, mailer, rate limiting, `APP_URL`, `isSafeReturnTo`). Can be built
 in parallel with phases 2–3; must land before phase 5's TV docs.
 

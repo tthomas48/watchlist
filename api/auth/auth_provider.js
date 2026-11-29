@@ -20,7 +20,10 @@ const paths = require('../paths');
 const {
   convertLegacyInstall,
   defaultLegacyDbPath,
+  looksLikeLegacyDb,
 } = require('../migration/convert_legacy');
+const passkeys = require('./passkeys');
+const { sendError } = require('../route_helpers');
 
 const LOGIN_LINK_TTL_MS = 15 * 60 * 1000;
 const EMAIL_CHANGE_TTL_MS = 60 * 60 * 1000;
@@ -80,8 +83,10 @@ function regenerateSession(req) {
  * @param {string|null} payload for email_change: the NEW address — the link
  *   goes there, so the click proves control of the new address before the
  *   account email swaps.
+ * @param {{ returnTo?: string }} [opts] optional safe relative path appended
+ *   as `returnTo` on login links (e.g. `/activate/{userCode}` for phase 6).
  */
-async function issueLink(account, type = 'login', payload = null) {
+async function issueLink(account, type = 'login', payload = null, opts = {}) {
   await sweepExpiredEmailTokens();
   const token = generateLinkToken();
   const ttl = type === 'email_change' ? EMAIL_CHANGE_TTL_MS : LOGIN_LINK_TTL_MS;
@@ -92,7 +97,10 @@ async function issueLink(account, type = 'login', payload = null) {
     expires_at: new Date(Date.now() + ttl),
     payload,
   });
-  const url = `${mailer.appUrl()}/api/auth/link?token=${token}`;
+  let url = `${mailer.appUrl()}/api/auth/link?token=${token}`;
+  if (type === 'login' && isSafeReturnTo(opts.returnTo)) {
+    url += `&returnTo=${encodeURIComponent(opts.returnTo)}`;
+  }
   const to = type === 'email_change' && payload ? String(payload) : account.email;
   mailer.sendLoginLinkEmail({ ...account.get(), email: to }, url).catch((e) => {
     debug(`mail send failed for account ${account.id} (${type}): ${e.message}`);
@@ -193,11 +201,19 @@ class AuthProvider {
     ));
 
     apiRouter.get('/auth/status', (req, res) => {
-      models.Account.count().then((count) => {
+      models.Account.count().then(async (count) => {
         const setupRequired = count === 0;
         // First-run wizard conversion variant: a legacy single-user DB at
-        // the server-resolved default path (never client-supplied).
-        const legacyInstall = setupRequired && fs.existsSync(defaultLegacyDbPath());
+        // the server-resolved default path (never client-supplied). The
+        // file existing is not enough — anything can leave a stray
+        // watchlist.sqlite there (the pre-phase-5 `start` script's
+        // sequelize-cli step did exactly that on every fresh install), so
+        // require the one table the conversion actually needs. Corrupt or
+        // unreadable files resolve to false; the fresh-account path stays
+        // reachable and the CLI's --legacy-db covers odd cases.
+        const legacyInstall = setupRequired
+          && fs.existsSync(defaultLegacyDbPath())
+          && (await looksLikeLegacyDb(defaultLegacyDbPath()));
         res.json({ setupRequired, legacyInstall });
       }).catch(() => res.status(500).json({ message: 'status unavailable' }));
     });
@@ -345,7 +361,7 @@ class AuthProvider {
         if (email) {
           const account = await models.Account.findOne({ where: { email } });
           if (account && account.status === 'active') {
-            await issueLink(account, 'login');
+            await issueLink(account, 'login', null, { returnTo: req.body?.returnTo });
           }
         }
         res.status(202).json({ ok: true });
@@ -353,7 +369,8 @@ class AuthProvider {
     );
 
     // Redeem a single-use link: verifies the email (first click), swaps the
-    // address for email_change links, and establishes the session.
+    // address for email_change links, creates accounts for type='device'
+    // (phase 6), and establishes the session.
     // Comparisons: the presented token is hashed (sha256) and matched by
     // an indexed DB lookup — no user-controlled secret is ever compared
     // in JS, so there is no early-exit comparison to make
@@ -369,11 +386,7 @@ class AuthProvider {
         res.redirect('/login?link=invalid');
         return;
       }
-      const account = await models.Account.findByPk(row.account_id);
-      if (!account || account.status === 'disabled') {
-        res.redirect('/login?link=invalid');
-        return;
-      }
+
       // Conditional update: concurrent redemptions of the same token cannot
       // both win (single-use enforcement is atomic).
       const [claimed] = await models.EmailToken.update(
@@ -385,21 +398,68 @@ class AuthProvider {
         return;
       }
 
-      if (row.type === 'email_change' && row.payload) {
-        const previousEmail = account.email;
-        await account.update({
-          email: String(row.payload).toLowerCase(),
-          email_verified_at: new Date(),
-        });
-        // Notice to the address being replaced (phase 4 §3 / overview
-        // decision 4): email is the recovery root, so a hijacked change
-        // must not silently take it over. Fire-and-forget; the mailer
-        // skips it when SMTP is unset (local console installs).
-        mailer.sendEmailChangeNoticeEmail(previousEmail).catch((e) => {
-          debug(`email-change notice failed for account ${account.id}: ${e.message}`);
-        });
-      } else if (!account.email_verified_at) {
-        await account.update({ email_verified_at: new Date() });
+      let account = row.account_id
+        ? await models.Account.findByPk(row.account_id)
+        : null;
+
+      if (row.type === 'device') {
+        // Phase 6 flow B: account may not exist yet — create on click.
+        const email = normalizeEmail(row.payload);
+        if (!email) {
+          res.redirect('/login?link=invalid');
+          return;
+        }
+        if (!account) {
+          account = await models.Account.findOne({ where: { email } });
+        }
+        if (!account) {
+          try {
+            account = await models.Account.create({
+              email,
+              email_verified_at: new Date(),
+              role: 'user',
+            });
+          } catch (e) {
+            if (e?.name === 'SequelizeUniqueConstraintError') {
+              account = await models.Account.findOne({ where: { email } });
+            } else {
+              throw e;
+            }
+          }
+        }
+        if (!account || account.status === 'disabled') {
+          res.redirect('/login?link=invalid');
+          return;
+        }
+        if (!account.email_verified_at) {
+          await account.update({ email_verified_at: new Date() });
+        }
+        await row.update({ account_id: account.id });
+        // Lazy require avoids a circular import with the device routes.
+        // eslint-disable-next-line global-require
+        const { attachAccountFromDeviceLink } = require('../device_login');
+        await attachAccountFromDeviceLink(row, account);
+      } else {
+        if (!account || account.status === 'disabled') {
+          res.redirect('/login?link=invalid');
+          return;
+        }
+        if (row.type === 'email_change' && row.payload) {
+          const previousEmail = account.email;
+          await account.update({
+            email: String(row.payload).toLowerCase(),
+            email_verified_at: new Date(),
+          });
+          // Notice to the address being replaced (phase 4 §3 / overview
+          // decision 4): email is the recovery root, so a hijacked change
+          // must not silently take it over. Fire-and-forget; the mailer
+          // skips it when SMTP is unset (local console installs).
+          mailer.sendEmailChangeNoticeEmail(previousEmail).catch((e) => {
+            debug(`email-change notice failed for account ${account.id}: ${e.message}`);
+          });
+        } else if (!account.email_verified_at) {
+          await account.update({ email_verified_at: new Date() });
+        }
       }
 
       // New-sign-in notification on every link redemption (phase 4 §3):
@@ -411,10 +471,16 @@ class AuthProvider {
 
       await regenerateSession(req);
       req.session.accountId = account.id;
-      const returnTo = row.type === 'login' && isSafeReturnTo(req.query.returnTo)
-        ? req.query.returnTo
-        : '/';
-      res.redirect(returnTo);
+      // Soft nudge (phase 7): after a link login, ask the user to add a
+      // passkey until one exists. Cleared once passkeyCount > 0 or dismissed.
+      req.session.promptPasskey = true;
+
+      // Prefer `next` (phase 6 device links); fall back to `returnTo`
+      // (phase 1 login links). Both must pass isSafeReturnTo.
+      const destCandidate = req.query.next || req.query.returnTo;
+      const allowRedirect = (row.type === 'login' || row.type === 'device')
+        && isSafeReturnTo(destCandidate);
+      res.redirect(allowRedirect ? destCandidate : '/');
     }));
 
     // TV transitional (superseded by the phase-6 device flows): exchange a
@@ -440,18 +506,84 @@ class AuthProvider {
       res.json({ ok: true });
     }));
 
-    apiRouter.get('/auth/me', this.requireLogin, (req, res) => {
+    apiRouter.get('/auth/me', this.requireLogin, asyncHandler(async (req, res) => {
       const { account } = req;
+      const passkeyCount = await passkeys.countActivePasskeys(account.id);
+      const promptPasskey = Boolean(req.session?.promptPasskey) && passkeyCount === 0;
       res.json({
         id: account.id,
         email: account.email,
         displayName: account.display_name,
         role: account.role,
         emailVerified: Boolean(account.email_verified_at),
-        // Populated by phase 7 (passkeys).
-        passkeyCount: null,
+        passkeyCount,
+        promptPasskey,
       });
+    }));
+
+    // Soft-dismiss the "add a passkey" nudge for this session.
+    apiRouter.post('/auth/passkey/prompt-dismiss', this.requireLogin, (req, res) => {
+      if (req.session) {
+        req.session.promptPasskey = false;
+      }
+      res.json({ ok: true });
     });
+
+    // Phase 7 passkey registration (authenticated web session).
+    apiRouter.post('/auth/passkey/register/options', this.requireLogin, asyncHandler(async (req, res) => {
+      const options = await passkeys.registrationOptions(req.account, req);
+      res.json(options);
+    }));
+
+    apiRouter.post('/auth/passkey/register', this.requireLogin, asyncHandler(async (req, res) => {
+      try {
+        const row = await passkeys.verifyRegistration(req.account, req, req.body || {});
+        if (req.session) {
+          req.session.promptPasskey = false;
+        }
+        res.status(201).json(row);
+      } catch (err) {
+        sendError(res, err, 400);
+      }
+    }));
+
+    apiRouter.get('/auth/passkeys', this.requireLogin, asyncHandler(async (req, res) => {
+      const rows = await passkeys.listActivePasskeys(req.account.id);
+      res.json(rows.map(passkeys.serializePasskey));
+    }));
+
+    apiRouter.delete('/auth/passkeys/:id', this.requireLogin, asyncHandler(async (req, res) => {
+      const result = await passkeys.revokePasskey(req.account, req.params.id);
+      if (!result.ok) {
+        res.status(404).json({ message: 'not found' });
+        return;
+      }
+      res.json({ ok: true, lastPasskey: result.lastPasskey });
+    }));
+
+    // Phase 7 passkey login (public, enumeration-safe).
+    apiRouter.post('/auth/passkey/login/options', ipLimiter, asyncHandler(async (req, res) => {
+      const email = normalizeEmail(req.body?.email);
+      const options = await passkeys.loginOptions(req, email);
+      res.json(options);
+    }));
+
+    apiRouter.post('/auth/passkey/login', ipLimiter, asyncHandler(async (req, res) => {
+      try {
+        const account = await passkeys.verifyLogin(req, req.body?.credential);
+        await regenerateSession(req);
+        req.session.accountId = account.id;
+        req.session.promptPasskey = false;
+        res.json({
+          ok: true,
+          id: account.id,
+          email: account.email,
+          displayName: account.display_name,
+        });
+      } catch (err) {
+        sendError(res, err, 401);
+      }
+    }));
 
     apiRouter.post('/auth/logout', (req, res) => {
       req.session.destroy(() => {
@@ -508,6 +640,24 @@ class AuthProvider {
         order: [['createdAt', 'DESC']],
       });
       res.json(rows);
+    }));
+
+    // TV "sign out": revoke the bearer currently authenticating this
+    // request (phase 6). Must be registered before /tokens/:id so
+    // "current" is not parsed as an id.
+    apiRouter.delete('/tokens/current', this.requireLogin, asyncHandler(async (req, res) => {
+      const raw = parseBearerToken(req);
+      if (!raw) {
+        res.status(400).json({ message: 'bearer token required' });
+        return;
+      }
+      const resolved = await findAccountByApiToken(raw);
+      if (!resolved || resolved.account.id !== req.account.id) {
+        res.status(404).json({ message: 'not found' });
+        return;
+      }
+      await resolved.tokenRow.update({ revoked_at: new Date() });
+      res.status(204).send();
     }));
 
     apiRouter.delete('/tokens/:id', this.requireLogin, asyncHandler(async (req, res) => {

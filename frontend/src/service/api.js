@@ -557,16 +557,51 @@ class Api {
     return json;
   }
 
-  static async requestLoginLink({ email }) {
+  static async requestLoginLink({ email, returnTo }) {
     const res = await fetch('/api/auth/link-request', {
       method: 'POST',
       withCredentials: true,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, returnTo }),
     });
     const json = await Api.parseJson(res);
     if (!res.ok) {
       throw new Error(json?.message || 'could not send the sign-in link');
+    }
+    return json;
+  }
+
+  static async getDeviceLogin(userCode) {
+    const res = await fetch(`/api/device/${encodeURIComponent(userCode)}`, {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load device sign-in');
+    }
+    return json;
+  }
+
+  static async approveDeviceLogin(userCode) {
+    const res = await fetch(`/api/device/${encodeURIComponent(userCode)}/approve`, {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not approve device');
+    }
+    return json;
+  }
+
+  static async denyDeviceLogin(userCode) {
+    const res = await fetch(`/api/device/${encodeURIComponent(userCode)}/deny`, {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not deny device');
     }
     return json;
   }
@@ -648,6 +683,97 @@ class Api {
       throw new Error(json?.message || 'could not revoke token');
     }
     return null;
+  }
+
+  // Phase 7 passkeys
+
+  static async passkeyLoginOptions({ email } = {}) {
+    const res = await fetch('/api/auth/passkey/login/options', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(email ? { email } : {}),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not start passkey login');
+    }
+    return json;
+  }
+
+  static async passkeyLogin({ credential }) {
+    const res = await fetch('/api/auth/passkey/login', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'passkey login failed');
+    }
+    return json;
+  }
+
+  static async passkeyRegisterOptions() {
+    const res = await fetch('/api/auth/passkey/register/options', {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not start passkey registration');
+    }
+    return json;
+  }
+
+  static async passkeyRegister({ name, credential }) {
+    const res = await fetch('/api/auth/passkey/register', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, credential }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'passkey registration failed');
+    }
+    return json;
+  }
+
+  static async getPasskeys() {
+    const res = await fetch('/api/auth/passkeys', {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load passkeys');
+    }
+    return json;
+  }
+
+  static async revokePasskey(id) {
+    const res = await fetch(`/api/auth/passkeys/${id}`, {
+      method: 'DELETE',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not revoke passkey');
+    }
+    return json;
+  }
+
+  static async dismissPasskeyPrompt() {
+    const res = await fetch('/api/auth/passkey/prompt-dismiss', {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not dismiss prompt');
+    }
+    return json;
   }
 }
 export default Api;

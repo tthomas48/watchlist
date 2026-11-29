@@ -12,6 +12,12 @@ module.exports = (sequelize, DataTypes) => {
     static associate(models) {
       Account.hasMany(models.EmailToken, { foreignKey: 'account_id', as: 'emailTokens' });
       Account.hasMany(models.ApiToken, { foreignKey: 'account_id', as: 'apiTokens' });
+      if (models.DeviceLogin) {
+        Account.hasMany(models.DeviceLogin, { foreignKey: 'account_id', as: 'deviceLogins' });
+      }
+      if (models.Passkey) {
+        Account.hasMany(models.Passkey, { foreignKey: 'account_id', as: 'passkeys' });
+      }
     }
   }
   Account.init({

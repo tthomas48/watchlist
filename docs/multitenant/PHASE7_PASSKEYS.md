@@ -1,6 +1,6 @@
 # Phase 7 — Passkeys: WebAuthn as the primary web login
 
-Status: **Planned**. Depends on: [Phase 1](./PHASE1_FOUNDATION.md) (Accounts,
+Status: **Shipped**. Depends on: [Phase 1](./PHASE1_FOUNDATION.md) (Accounts,
 sessions, rate limiting, `APP_URL`). Only.
 
 **Goal:** passkeys (WebAuthn) become the day-to-day web login —

@@ -23,6 +23,7 @@ import VoteMobileShell from './VoteMobileShell';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Setup from './pages/Setup';
+import ActivateDevice from './pages/ActivateDevice';
 
 //const greenTheme = createTheme(themeOptions);
 
@@ -41,6 +42,10 @@ const router = createBrowserRouter([
   {
     path: '/setup',
     element: <Setup />,
+  },
+  {
+    path: '/activate/:userCode',
+    element: <ActivateDevice />,
   },
   {
     path: '/vote/:code',

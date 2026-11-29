@@ -6,8 +6,8 @@ const {
   recommendersInclude,
 } = require('./people_service');
 const { sha256Hex } = require('./auth/account_tokens');
+const { generateSessionCode } = require('./session_codes');
 
-const SESSION_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 const DISPLAY_NAME_MAX = 64;
 
@@ -23,15 +23,6 @@ const PHASE = {
   ROUND1: 'round1',
   ROUND2: 'round2',
 };
-
-function generateSessionCode(length = 6) {
-  let code = '';
-  const bytes = crypto.randomBytes(length);
-  for (let i = 0; i < length; i += 1) {
-    code += SESSION_CODE_CHARS[bytes[i] % SESSION_CODE_CHARS.length];
-  }
-  return code;
-}
 
 function buildJoinUrl(code) {
   const base = (process.env.APP_URL || process.env.OAUTH_HOST || '').replace(/\/$/, '');

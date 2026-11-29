@@ -3,14 +3,22 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Login from './Login';
 
+jest.mock('@simplewebauthn/browser', () => ({
+  startAuthentication: jest.fn(),
+}));
+
 jest.mock('../service/api', () => {
   const getAuthStatus = jest.fn();
   const requestLoginLink = jest.fn();
+  const passkeyLoginOptions = jest.fn();
+  const passkeyLogin = jest.fn();
   function Api() {
     return {};
   }
   Api.getAuthStatus = getAuthStatus;
   Api.requestLoginLink = requestLoginLink;
+  Api.passkeyLoginOptions = passkeyLoginOptions;
+  Api.passkeyLogin = passkeyLogin;
   return { __esModule: true, default: Api };
 });
 
@@ -33,24 +41,51 @@ describe('Login', () => {
   beforeEach(() => {
     Api.getAuthStatus.mockReset().mockResolvedValue({ setupRequired: false });
     Api.requestLoginLink.mockReset().mockResolvedValue({ ok: true });
+    Api.passkeyLoginOptions.mockReset();
+    Api.passkeyLogin.mockReset();
+  });
+
+  it('renders passkey CTA and the email form', async () => {
+    renderLogin();
+
+    expect(
+      await screen.findByRole('button', { name: /sign in with a passkey/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /email me a sign-in link/i }),
+    ).toBeInTheDocument();
   });
 
   it('renders the email form and requests a sign-in link', async () => {
     renderLogin();
 
     const emailField = await screen.findByLabelText('Email');
-    expect(
-      screen.getByRole('button', { name: /email me a sign-in link/i }),
-    ).toBeInTheDocument();
-
     fireEvent.change(emailField, { target: { value: 'me@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /email me a sign-in link/i }));
 
     await waitFor(() => {
-      expect(Api.requestLoginLink).toHaveBeenCalledWith({ email: 'me@example.com' });
+      expect(Api.requestLoginLink).toHaveBeenCalledWith({
+        email: 'me@example.com',
+        returnTo: undefined,
+      });
     });
     expect(await screen.findByText(/check your email/i)).toBeInTheDocument();
     expect(screen.getByText('me@example.com')).toBeInTheDocument();
+  });
+
+  it('passes returnTo through to the login-link request', async () => {
+    renderLogin({ initialEntries: ['/login?returnTo=%2Factivate%2FABC'] });
+
+    const emailField = await screen.findByLabelText('Email');
+    fireEvent.change(emailField, { target: { value: 'me@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /email me a sign-in link/i }));
+
+    await waitFor(() => {
+      expect(Api.requestLoginLink).toHaveBeenCalledWith({
+        email: 'me@example.com',
+        returnTo: '/activate/ABC',
+      });
+    });
   });
 
   it('shows an alert for an invalid or expired link', async () => {
