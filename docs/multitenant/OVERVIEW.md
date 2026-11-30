@@ -115,7 +115,7 @@ called):
 | `ADMIN_EMAIL` | new, optional | seeds the first local account for headless Docker; first login is an emailed/console link (no password exists) |
 | `AUTOMATION_API_KEY` / `AUTOMATION_USER_ID` | **removed** | replaced by per-account API tokens; conversion script mints one |
 | `SQLITE_STORAGE` | **removed** | conversion script reads it to find the legacy DB |
-| `RAPIDAPI_*`, `SENTRY_DSN`, `BIND_HOST`, `PORT`, `NGROK_*` | unchanged | |
+| `RAPIDAPI_*`, `SENTRY_DSN`, `BIND_HOST`, `PORT` | unchanged | |
 
 ## Non-goals
 

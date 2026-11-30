@@ -138,8 +138,6 @@ Full deploy notes: [docs/multitenant/PHASE5_DEPLOY_DOCS.md](docs/multitenant/PHA
 
 ### Account setup
 
-- Optional ngrok tunnel for HTTPS on a laptop: set `NGROK_AUTHTOKEN`,
-  `NGROK_DOMAIN`, and `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` in `.env`.
 - Create a Trakt.tv OAuth app: https://trakt.tv/oauth/applications  
   Redirect URI (exact): `http://localhost:17742/callback`
 - Store the application account token once (Trakt is read-only metadata —
@@ -156,7 +154,7 @@ corepack enable
 pnpm install
 cp .env.example .env
 # Add Trakt secrets + SESSION_SECRET
-pnpm run start-dev
+pnpm run dev
 ```
 
 ### Database tasks

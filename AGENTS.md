@@ -20,7 +20,6 @@ serves a companion TV app.
 ## Commands
 - Install: `corepack enable && pnpm install && cp .env.example .env`
 - Dev server: `pnpm run dev` (migrates, then nodemon)
-- Tunnel dev: `pnpm run start-dev` (requires ngrok env vars; see README)
 - Prod: `pnpm run start` (migrates, then `node index.js`)
 - Lint: `pnpm run lint`
 - Tests: `pnpm test` · Single file: `pnpm exec jest <path/to/file.test.js>`
@@ -61,11 +60,11 @@ serves a companion TV app.
 - `pnpm-workspace.yaml` is NOT a multi-package monorepo (only `'.'`) but carries
   critical build permissions and security `overrides` — don't delete or restructure it.
 - Vite dev server is embedded in Express via `vite-express` (`server.js`), not run
-  separately; `REACT_DEV_SERVER`/`WATCH` flags in `start-dev` are largely vestigial.
+  separately.
 - Sessions, posters, and the SQLite DB live in gitignored `data/` — assume a fresh
   checkout has none of it until migrations run.
-- Legacy leftovers exist (`config-overrides.js`, `frontend/.env` port, empty
-  `receiver/adb_test.js`) — ignore, don't try to wire them up.
+- Legacy leftovers exist (`frontend/.env` port, empty `receiver/adb_test.js`) —
+  ignore, don't try to wire them up.
 - There is no typecheck command; only two TS files exist (`theme.ts`, `vite-env.d.ts`).
 
 ## Sessions / Worktrees
