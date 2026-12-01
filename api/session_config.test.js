@@ -101,6 +101,14 @@ describe('proxyConfigWarnings', () => {
     expect(warnings[0]).toContain('TRUST_PROXY');
   });
 
+  it('warns when proxy-less production uses a plain http APP_URL (Secure cookie footgun)', () => {
+    process.env.APP_URL = 'http://localhost:8000';
+    const warnings = proxyConfigWarnings({ behindProxy: false, env: 'production' });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('Secure');
+    expect(warnings[0]).toContain('NODE_ENV=development');
+  });
+
   it('is quiet for plain local development', () => {
     delete process.env.APP_URL;
     delete process.env.OAUTH_HOST;

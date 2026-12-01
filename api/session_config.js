@@ -92,7 +92,13 @@ function proxyConfigWarnings({ behindProxy = isBehindProxy(), env = process.env.
       + 'unset TRUST_PROXY.',
     );
   }
-  if (!behindProxy && env === 'production') {
+  if (!behindProxy && env === 'production' && appUrl.startsWith('http://')) {
+    warnings.push(
+      'NODE_ENV=production with a plain http:// APP_URL: the session cookie is Secure, so '
+      + 'browsers will not store it over HTTP (login links redeem then /api/auth/me 401s). '
+      + 'Use NODE_ENV=development for local http, or put TLS in front and set TRUST_PROXY=1.',
+    );
+  } else if (!behindProxy && env === 'production') {
     warnings.push(
       'NODE_ENV=production without TRUST_PROXY: if this instance sits behind a reverse '
       + 'proxy, set TRUST_PROXY=1 — otherwise req.ip (and every per-IP rate limit keyed on '
