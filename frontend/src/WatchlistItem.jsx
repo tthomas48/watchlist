@@ -411,7 +411,7 @@ function WatchlistItem({
           </MenuItem>
           <MenuItem onClick={handleClose}><EditButton id={item.id} /></MenuItem>
           <MenuItem onClick={handleClose}>
-            <ViewOnTraktButton disabled={item.local} traktId={item.trakt_id}
+            <ViewOnTraktButton disabled={!item.trakt_id} traktId={item.trakt_id}
               mediaType={item.media_type} />
           </MenuItem>
           <MenuItem onClick={handleClose}>

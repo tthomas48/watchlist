@@ -3,7 +3,6 @@ const { Model } = require('sequelize');
 module.exports = (sequelize, DataTypes) => {
   class VoteSession extends Model {
     static associate(models) {
-      VoteSession.belongsTo(models.User, { foreignKey: 'host_user_id', as: 'host' });
       VoteSession.belongsTo(models.Watchable, { foreignKey: 'current_watchable_id', as: 'currentWatchable' });
       VoteSession.belongsTo(models.Watchable, { foreignKey: 'winner_watchable_id', as: 'winnerWatchable' });
       VoteSession.hasMany(models.VoteParticipant, { foreignKey: 'vote_session_id', as: 'participants' });
@@ -17,9 +16,7 @@ module.exports = (sequelize, DataTypes) => {
       primaryKey: true,
     },
     code: DataTypes.STRING(8),
-    trakt_list_id: DataTypes.STRING,
-    trakt_list_user_slug: DataTypes.STRING,
-    host_user_id: DataTypes.INTEGER,
+    list_id: DataTypes.INTEGER,
     status: DataTypes.STRING,
     phase: DataTypes.STRING,
     service_type: DataTypes.STRING,

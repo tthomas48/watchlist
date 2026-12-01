@@ -1,69 +1,185 @@
 # watchlist
-Watchlist integrates with Trakt.tv to make it easy to keep track of all the series and movies you're watching. 
+
+Personal watchlist with local lists, streaming availability, swipe-to-vote
+picking sessions, and Google TV / ADB playback. Trakt.tv is used only as a
+**read-only** metadata/search service (one app-level account) — there is no
+per-user Trakt login.
 
 ![Watchlist UI](images/ui.png?raw=true "UI")
 
-You can launch showw and movies in your web browser, or play them directly on your Google TV. 
-
-When using GoogleTV as a player there is a full remote control for selecting Profiles and Episodes.
+Launch titles in a browser or on a Google TV. The Google TV player includes a
+full remote for profiles and episodes.
 
 ![Watchlist Remote](images/remote.png?raw=true "Remote")
 
-Would love assistance in adding more integrations (FireTV, others?) and writing tests and documentation.
+Architecture and phased plan: [docs/multitenant/OVERVIEW.md](docs/multitenant/OVERVIEW.md).
 
-## Running docker image
-- $ mkdir -p /usr/share/watchlist/android/
-- $ mkdir -p /usr/share/watchlist/data/
-- $ cp .env.example /usr/share/watchlist/.env/ # and edit with your values
-- \# Add the Trakt secrets (found at https://trakt.tv/oauth/applications) to the .env file
-- \# Poster art comes from Trakt (including media.trakt.tv CDN URLs resolved by the app)
-- $ docker run --name=watchlist --volume=/usr/share/watchlist/android/:/root/.android/ --volume=/usr/share/watchlist/data/:/usr/src/watchlist/data/ --network=host --restart=unless-stopped --env-file=/usr/share/watchlist/.env --detach=true ghcr.io/tthomas48/watchlist:latest
+---
 
-Copy [.env.example](.env.example) to `.env` for local runs or for the `docker run` command above. Set Trakt credentials and `SESSION_SECRET`. Optionally set **`AUTOMATION_API_KEY`** and **`AUTOMATION_USER_ID`** (numeric primary key from the `Users` table) so clients can call the JSON API with **`Authorization: Bearer`** instead of a browser session.
+## Self-hosting quickstart
 
-**Poster images:** Rows use `/api/img/{watchableId}` (files under `data/img/local/`). Trakt-backed thumbnails use `/api/img/trakt/{type}/{traktId}`; the server downloads from Trakt once into `data/img/trakt/{type}_{traktId}.jpg` and reuses that file. Bare `media.trakt.tv/...` paths are normalized to `https` only inside the server fetcher (never sent to the browser).
+Local installs need **no SMTP** — sign-in links print to the server console.
+Passkeys (Settings → Passkeys) are optional locally and recommended.
 
-**Streaming availability (optional):** after you pick a Trakt row, the UI can show where to stream using the official [Streaming Availability API](https://docs.movieofthenight.com/) via the [`streaming-availability`](https://www.npmjs.com/package/streaming-availability) client ([client libraries guide](https://docs.movieofthenight.com/guide/client-libraries)). Set `RAPIDAPI_KEY` (and optionally `RAPIDAPI_HOST`, `STREAMING_AVAILABILITY_COUNTRY`) in `.env`. Use **`GET /api/streaming/availability`** (session or Bearer automation auth) with `type`, `imdb_id` or `tmdb_id`, and optional `country`. `GET /api/capabilities` (after login) exposes `{ streamingEnabled }`; omitting `RAPIDAPI_KEY` disables streaming lookups without breaking the app. See `.env.example`.
+1. Copy env and set at least Trakt app credentials + `SESSION_SECRET`:
 
-**TV app (watchlisttv):** uses the same main JSON API — especially `GET /api/watchlist/...`, `GET /api/lists`, `POST /api/play/...`, vote-sessions, and `POST /api/auth/device`. Prefer numeric DB **`Watchable.id`**. Bearer `AUTOMATION_*` (when set) works on routes that accept Bearer auth; it is not a separate API family.
+   ```bash
+   cp .env.example .env
+   # Edit .env: TRAKT_CLIENT_ID, TRAKT_CLIENT_SECRET, SESSION_SECRET, APP_URL
+   ```
 
-### Roadmap (from project plans)
+2. Run with Docker **or** Node:
 
-- **Provider deep links / `web_url`:** see the provider-deep-link-automation plan in-repo.
+   ```bash
+   mkdir -p data
+   docker run --name=watchlist \
+     --volume="$PWD/data:/usr/src/watchlist/data" \
+     --volume="$PWD/.android:/root/.android" \
+     --network=host \
+     --env-file=.env \
+     --restart=unless-stopped \
+     --detach \
+     ghcr.io/tthomas48/watchlist:latest
+   ```
 
+   Same-LAN Google TV / ADB needs `--network=host` (or equivalent) so the
+   container can reach your TV. Receivers are **per-account**; a hosted
+   server on the public internet cannot reach a TV on your LAN.
+
+   Or without Docker (Node 24 + pnpm):
+
+   ```bash
+   corepack enable && pnpm install
+   pnpm run trakt:app-auth   # once — store the app-level Trakt token
+   pnpm start
+   ```
+
+3. Open `APP_URL` (default `http://localhost:8000`). The first-run wizard
+   creates your account; when SMTP is unset the login link is printed in the
+   container/server logs. Add a passkey from Settings when convenient.
+
+4. **TV app sign-in:** use the device flow described in
+   [docs/TV_CLIENT_AUTH.md](docs/TV_CLIENT_AUTH.md) (email magic-link or
+   code+QR). Or mint a token under Settings → API tokens and enter it
+   manually. Bearer `Authorization: Bearer wl_…` on every API call.
+
+5. **Episode badges:** unscheduled installs use the in-app **Check for new
+   episodes** button. For automatic daily badges on a bare-metal install:
+
+   ```cron
+   0 4 * * * cd /opt/watchlist && node scripts/episode-sweep.js
+   ```
+
+   Hosted compose schedules this for you (see below).
+
+Optional: set `RAPIDAPI_KEY` for streaming-availability lookups; omit it to
+disable that feature without breaking the app.
+
+---
+
+## Upgrading from the single-user version
+
+1. Pull the new image (or update the git checkout) and start the app with the
+   same `data/` volume that held your old `watchlist.sqlite`.
+2. Visit the site — the first-run wizard detects the legacy DB and converts
+   it in the browser (enter your email, click the emailed/console link).
+   Details: [phase 2 §8](docs/multitenant/PHASE2_LOCAL_LISTS.md).
+3. For headless installs or a custom DB path:
+
+   ```bash
+   node scripts/migrate-single-user.js --email you@example.com
+   # optional: --legacy-db /path/to/watchlist.sqlite
+   ```
+
+`AUTOMATION_API_KEY` / `AUTOMATION_USER_ID` and `SQLITE_STORAGE` are **no
+longer read at runtime**. Conversion can mint a per-account API token (shown
+once) for the TV app.
+
+---
+
+## Hosted instance
+
+Use [compose.hosted.yml](compose.hosted.yml) behind TLS (example:
+[deploy/Caddyfile.example](deploy/Caddyfile.example)).
+
+**Runbook (in order):**
+
+1. **DNS + TLS** — reverse proxy terminates TLS; set `TRUST_PROXY=1` and
+   `APP_URL=https://your.domain` in `.env`.
+2. **SMTP** with a verified sending domain (SPF/DKIM). Signup and every
+   email-link login depend on deliverability (passkeys reduce daily link
+   use but do not remove the need for mail).
+3. Start the stack (`docker compose -f compose.hosted.yml up -d`). Meta
+   migrations run at boot. Create the admin via the setup wizard (zero
+   accounts) **before** opening signup, or seed `ADMIN_EMAIL`.
+4. One-time Trakt app auth:
+
+   ```bash
+   docker compose -f compose.hosted.yml run --rm app pnpm run trakt:app-auth
+   ```
+
+   Confirm `GET /api/capabilities` → `{ traktAppConfigured: true }` (after
+   login).
+5. Open signup; watch rate limits. Trakt is a shared app-level budget —
+   see [phase 3](docs/multitenant/PHASE3_TRAKT_READ_ONLY.md).
+
+The compose `sweep` sidecar runs `node scripts/episode-sweep.js` daily at
+04:00 via supercronic. Backups: stop or checkpoint, then copy the
+`DATA_DIR` volume (`meta.sqlite` + `tenants/`). Per-account export:
+`GET /api/export` (Settings → Download my data). Admin disable:
+`POST /api/admin/accounts/:id/disable` (admin session). Optional
+`SENTRY_DSN` for error alerts.
+
+Full deploy notes: [docs/multitenant/PHASE5_DEPLOY_DOCS.md](docs/multitenant/PHASE5_DEPLOY_DOCS.md).
+
+---
 
 ## Develop
 
 ### Account setup
-- Setup an ngrok account, this allows a tunnel to your development machine:
-  https://ngrok.com
-  In the setup instructions click on 'Static Domain' to get your free static domain
-- Put your auth token in your .env file as NGROK_AUTHTOKEN
-- Put your static domain in your .env file as NGROK_DOMAIN
-- Put your static domain in your .env file as __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
-- Create a Trakt.tv account and setup an oauth app on Trakt.tv
-  https://trakt.tv/oauth/applications
-- Under Redirect URI add (put in the actual text there is no variable expansion supported):
-  [NGROK_DOMAIN]/api/auth/trakt/callback
-- Under CORS add:
-  [NGROK_DOMAIN]
 
+- Create a Trakt.tv OAuth app: https://trakt.tv/oauth/applications  
+  Redirect URI (exact): `http://localhost:17742/callback`
+- Store the application account token once (Trakt is read-only metadata —
+  there is no user login with Trakt):
 
-### Install Code
-- $ corepack enable
-- $ pnpm install
-- $ cp .env.example .env
-- \# Add the Trakt secrets (found at https://trakt.tv/oauth/applications) to the .env file
-- \# Poster art comes from Trakt (including media.trakt.tv CDN URLs resolved by the app)
-- $ pnpm run start-dev
+  ```bash
+  pnpm run trakt:app-auth
+  ```
 
-## Database Tasks
+### Install code
 
-### Generate models
-- pnpm exec sequelize-cli model:generate --name User --attributes firstName:string,lastName:string,email:string --models-path=models --migrations-path=migrations
+```bash
+corepack enable
+pnpm install
+cp .env.example .env
+# Add Trakt secrets + SESSION_SECRET
+pnpm run dev
+```
 
-### Generate migration
-- pnpm exec sequelize-cli migration:create --migrations-path=migrations/ --name my_migration_name
+### Database tasks
 
-### Running migrations
-- pnpm exec sequelize-cli db:migrate
+Migrations for the control plane and each tenant DB run automatically at
+boot / first open. To scaffold a new tenant migration:
+
+```bash
+pnpm exec sequelize-cli migration:create --migrations-path=migrations/ --name my_migration_name
+```
+
+### Tests / lint
+
+```bash
+pnpm run lint
+pnpm test
+```
+
+---
+
+## Docs
+
+| Doc | Topic |
+|-----|--------|
+| [docs/multitenant/OVERVIEW.md](docs/multitenant/OVERVIEW.md) | Multi-tenant architecture |
+| [docs/TV_CLIENT_AUTH.md](docs/TV_CLIENT_AUTH.md) | TV / device login protocol |
+| [docs/BUSINESS_LOGIC.md](docs/BUSINESS_LOGIC.md) | Voting, lists, episode checks |
+| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | Multi-tenant cutover notes |

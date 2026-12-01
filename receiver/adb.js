@@ -105,4 +105,4 @@ class Adb {
     await device.shell(`input keyevent ${keyEvent}`);
   }
 }
-module.exports = new Adb();
+module.exports = Adb;

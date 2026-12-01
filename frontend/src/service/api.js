@@ -8,7 +8,7 @@ class Api {
       const returnTo = encodeURIComponent(
         `${window.location.pathname}${window.location.search}`,
       );
-      window.location.href = `/api/login?returnTo=${returnTo}`;
+      window.location.href = `/login?returnTo=${returnTo}`;
       return null;
     }
     if (res.status === 204) {
@@ -49,7 +49,7 @@ class Api {
   }
 
   async getWatchlist(list, sort, showHidden, filters = {}) {
-    if (!list) {
+    if (!list || list.id == null) {
       return [];
     }
     const params = new URLSearchParams();
@@ -65,7 +65,7 @@ class Api {
       }
     });
     const qs = params.toString();
-    const res = await fetch(`/api/watchlist/${list.user.username}/${list.ids.trakt}/?${qs}`, {
+    const res = await fetch(`/api/lists/${list.id}/items?${qs}`, {
       withCredentials: true,
     });
     return this.handleResponse(res);
@@ -73,6 +73,34 @@ class Api {
 
   async getLists() {
     const res = await fetch('/api/lists', {
+      withCredentials: true,
+    });
+    return this.handleResponse(res);
+  }
+
+  async createList({ name, description }) {
+    const res = await fetch('/api/lists', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, description }),
+    });
+    return this.handleResponse(res);
+  }
+
+  async updateList(id, body) {
+    const res = await fetch(`/api/lists/${id}`, {
+      method: 'PATCH',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return this.handleResponse(res);
+  }
+
+  async deleteList(id) {
+    const res = await fetch(`/api/lists/${id}?confirm=true`, {
+      method: 'DELETE',
       withCredentials: true,
     });
     return this.handleResponse(res);
@@ -136,45 +164,49 @@ class Api {
     return this.handleResponse(res);
   }
 
-  async traktAddToList(list, mediaType, traktId) {
-    if (!list?.user?.username || list?.ids?.trakt == null) {
-      throw new Error('No list selected');
+  async addItemToList(listId, { type, traktId, personIds }) {
+    const body = { type, traktId: Number(traktId) };
+    if (personIds !== undefined) {
+      body.personIds = personIds;
     }
-    const res = await fetch(
-      `/api/trakt/lists/${encodeURIComponent(list.user.username)}/${encodeURIComponent(list.ids.trakt)}/items`,
-      {
-        method: 'POST',
-        withCredentials: true,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: mediaType, traktId }),
-      },
-    );
+    const res = await fetch(`/api/lists/${listId}/items`, {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
     return this.handleResponse(res);
   }
 
   async getNotifications(list) {
-    if (!list) {
+    if (!list || list.id == null) {
       return [];
     }
-    const res = await fetch(`/api/notifications/${list.ids.trakt}/`, {
+    const res = await fetch(`/api/notifications/${list.id}/`, {
       withCredentials: true,
     });
     return this.handleResponse(res);
   }
 
   async deleteNotification(list, id) {
-    const res = await fetch(`/api/notifications/${list.ids.trakt}/${id}/`, {
+    const res = await fetch(`/api/notifications/${list.id}/${id}/`, {
       method: 'DELETE',
       withCredentials: true,
     });
     return this.handleResponse(res);
   }
 
-  async refresh(list) {
-    if (!list) {
-      return [];
-    }
-    const res = await fetch(`/api/refresh/${list.user.username}/${list.ids.trakt}/`, {
+  async checkListEpisodes(listId) {
+    const res = await fetch(`/api/lists/${listId}/check-episodes`, {
+      method: 'POST',
+      withCredentials: true,
+    });
+    return this.handleResponse(res);
+  }
+
+  async checkWatchableEpisodes(watchableId) {
+    const res = await fetch(`/api/watchables/${watchableId}/check-episodes`, {
+      method: 'POST',
       withCredentials: true,
     });
     return this.handleResponse(res);
@@ -423,11 +455,10 @@ class Api {
   }
 
   async createVoteSession({
-    traktListId, traktListUserSlug, serviceType, useListFilters = false, filters = {},
+    listId, serviceType, useListFilters = false, filters = {},
   }) {
     const body = {
-      trakt_list_id: traktListId,
-      trakt_list_user_slug: traktListUserSlug,
+      list_id: listId,
       service_type: serviceType,
     };
     if (useListFilters) {
@@ -465,6 +496,284 @@ class Api {
       withCredentials: true,
     });
     return this.handleResponse(res);
+  }
+
+  // Passwordless auth + account endpoints. Unlike the instance methods above
+  // these are static: the login/register/setup pages render outside the app
+  // shell (no MessageContext), so they surface errors themselves from the
+  // thrown Error's message.
+
+  static async getAuthStatus() {
+    const res = await fetch('/api/auth/status', {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not check account status');
+    }
+    return json;
+  }
+
+  static async setupAccount({ email, displayName }) {
+    const res = await fetch('/api/auth/setup', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, displayName }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'setup failed');
+    }
+    return json;
+  }
+
+  // First-run web conversion of a legacy single-user install (phase 2 §8).
+  static async migrateLegacyInstall({ email }) {
+    const res = await fetch('/api/auth/migrate', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'conversion failed');
+    }
+    return json;
+  }
+
+  static async register({ email, displayName }) {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, displayName }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'registration failed');
+    }
+    return json;
+  }
+
+  static async requestLoginLink({ email, returnTo }) {
+    const res = await fetch('/api/auth/link-request', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, returnTo }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not send the sign-in link');
+    }
+    return json;
+  }
+
+  static async getDeviceLogin(userCode) {
+    const res = await fetch(`/api/device/${encodeURIComponent(userCode)}`, {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load device sign-in');
+    }
+    return json;
+  }
+
+  static async approveDeviceLogin(userCode) {
+    const res = await fetch(`/api/device/${encodeURIComponent(userCode)}/approve`, {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not approve device');
+    }
+    return json;
+  }
+
+  static async denyDeviceLogin(userCode) {
+    const res = await fetch(`/api/device/${encodeURIComponent(userCode)}/deny`, {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not deny device');
+    }
+    return json;
+  }
+
+  // Deliberately skips handleResponse: a 401 here is the "not signed in"
+  // signal for the App auth gate, not a redirect trigger.
+  static async getMe() {
+    const res = await fetch('/api/auth/me', {
+      withCredentials: true,
+    });
+    if (res.status === 401) {
+      return null;
+    }
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load account');
+    }
+    return json;
+  }
+
+  static async logout() {
+    const res = await fetch('/api/auth/logout', {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'sign out failed');
+    }
+    return json;
+  }
+
+  static async changeAccountEmail({ email }) {
+    const res = await fetch('/api/auth/account/email', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not change email');
+    }
+    return json;
+  }
+
+  static async getTokens() {
+    const res = await fetch('/api/tokens', {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load tokens');
+    }
+    return json;
+  }
+
+  static async createToken({ label }) {
+    const res = await fetch('/api/tokens', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not create token');
+    }
+    return json;
+  }
+
+  static async revokeToken(id) {
+    const res = await fetch(`/api/tokens/${id}`, {
+      method: 'DELETE',
+      withCredentials: true,
+    });
+    if (!res.ok) {
+      const json = await Api.parseJson(res);
+      throw new Error(json?.message || 'could not revoke token');
+    }
+    return null;
+  }
+
+  // Phase 7 passkeys
+
+  static async passkeyLoginOptions({ email } = {}) {
+    const res = await fetch('/api/auth/passkey/login/options', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(email ? { email } : {}),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not start passkey login');
+    }
+    return json;
+  }
+
+  static async passkeyLogin({ credential }) {
+    const res = await fetch('/api/auth/passkey/login', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'passkey login failed');
+    }
+    return json;
+  }
+
+  static async passkeyRegisterOptions() {
+    const res = await fetch('/api/auth/passkey/register/options', {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not start passkey registration');
+    }
+    return json;
+  }
+
+  static async passkeyRegister({ name, credential }) {
+    const res = await fetch('/api/auth/passkey/register', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, credential }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'passkey registration failed');
+    }
+    return json;
+  }
+
+  static async getPasskeys() {
+    const res = await fetch('/api/auth/passkeys', {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load passkeys');
+    }
+    return json;
+  }
+
+  static async revokePasskey(id) {
+    const res = await fetch(`/api/auth/passkeys/${id}`, {
+      method: 'DELETE',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not revoke passkey');
+    }
+    return json;
+  }
+
+  static async dismissPasskeyPrompt() {
+    const res = await fetch('/api/auth/passkey/prompt-dismiss', {
+      method: 'POST',
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not dismiss prompt');
+    }
+    return json;
   }
 }
 export default Api;

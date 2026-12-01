@@ -451,7 +451,7 @@ describe('streaming_snapshot', () => {
     it('fills missing web_url from subscription options and stores other', async () => {
       mockMotN();
       const w = watchableStub();
-      const out = await refreshWatchableStreamingSnapshot({}, 1, w);
+      const out = await refreshWatchableStreamingSnapshot({}, w);
       expect(out.ok).toBe(true);
       expect(out.playUrlUpdated).toBe(true);
       expect(w.web_url).toBe('https://www.netflix.com/title/new');
@@ -469,7 +469,7 @@ describe('streaming_snapshot', () => {
         streaming_service_id: 'netflix',
         last_played: null,
       });
-      const out = await refreshWatchableStreamingSnapshot({}, 1, w);
+      const out = await refreshWatchableStreamingSnapshot({}, w);
       expect(out.playUrlUpdated).toBe(true);
       expect(w.web_url).toBe('https://www.netflix.com/title/new');
     });
@@ -482,7 +482,7 @@ describe('streaming_snapshot', () => {
         streaming_service_id: 'prime',
         last_played: new Date(now - PLAY_URL_REFRESH_MAX_AGE_MS - 5000),
       });
-      const out = await refreshWatchableStreamingSnapshot({}, 1, w);
+      const out = await refreshWatchableStreamingSnapshot({}, w);
       expect(out.playUrlUpdated).toBe(true);
       expect(w.web_url).toBe('https://www.amazon.com/gp/video/detail/B0NEWID');
       expect(w.streaming_service_id).toBe('prime');
@@ -495,7 +495,7 @@ describe('streaming_snapshot', () => {
         streaming_service_id: 'netflix',
         last_played: new Date(),
       });
-      const out = await refreshWatchableStreamingSnapshot({}, 1, w);
+      const out = await refreshWatchableStreamingSnapshot({}, w);
       expect(out.playUrlUpdated).toBe(false);
       expect(w.web_url).toBe('https://www.netflix.com/title/keep');
       expect(w.streaming_options_json).toContain('netflix');

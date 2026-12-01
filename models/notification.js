@@ -15,7 +15,9 @@ module.exports = (sequelize, DataTypes) => {
   }
   Notification.init({
     message: DataTypes.STRING,
-    trakt_list_id: DataTypes.STRING,
+    // Local list key (authoritative since phase 2; the trakt_list_id
+    // provenance column was dropped in phase 3).
+    list_id: DataTypes.INTEGER,
   }, {
     sequelize,
     modelName: 'Notification',

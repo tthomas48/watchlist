@@ -20,6 +20,10 @@ import { WatchableDeepLink } from './WatchableDetailDialog';
 import VoteHost from './VoteHost';
 import VoteMobile from './VoteMobile';
 import VoteMobileShell from './VoteMobileShell';
+import Login from './pages/Login';
+import Register from './pages/Register';
+import Setup from './pages/Setup';
+import ActivateDevice from './pages/ActivateDevice';
 
 //const greenTheme = createTheme(themeOptions);
 
@@ -27,6 +31,22 @@ import VoteMobileShell from './VoteMobileShell';
 const queryClient = new QueryClient();
 
 const router = createBrowserRouter([
+  {
+    path: '/login',
+    element: <Login />,
+  },
+  {
+    path: '/register',
+    element: <Register />,
+  },
+  {
+    path: '/setup',
+    element: <Setup />,
+  },
+  {
+    path: '/activate/:userCode',
+    element: <ActivateDevice />,
+  },
   {
     path: '/vote/:code',
     element: <VoteMobileShell />,

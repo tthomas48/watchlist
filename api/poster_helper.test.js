@@ -80,7 +80,7 @@ describe('poster_helper', () => {
     it('returns embedded list poster without calling getImages or search', async () => {
       const traktClient = {
         getImages: jest.fn(),
-        traktClient: { search: { id: jest.fn() } },
+        searchByTraktId: jest.fn(),
       };
       const item = {
         type: 'movie',
@@ -93,7 +93,7 @@ describe('poster_helper', () => {
       };
       await expect(posterUrlForCandidate(traktClient, item)).resolves.toBe(embeddedUrl);
       expect(traktClient.getImages).not.toHaveBeenCalled();
-      expect(traktClient.traktClient.search.id).not.toHaveBeenCalled();
+      expect(traktClient.searchByTraktId).not.toHaveBeenCalled();
     });
 
     it('uses getImages when embedded poster is missing', async () => {
@@ -101,7 +101,7 @@ describe('poster_helper', () => {
         getImages: jest.fn().mockResolvedValue({
           poster: { full: 'https://tmdb.org/from-plugin.jpg' },
         }),
-        traktClient: { search: { id: jest.fn() } },
+        searchByTraktId: jest.fn(),
       };
       const item = {
         type: 'movie',
@@ -111,27 +111,23 @@ describe('poster_helper', () => {
         'https://tmdb.org/from-plugin.jpg',
       );
       expect(traktClient.getImages).toHaveBeenCalledWith({ trakt: 99, type: 'movie' });
-      expect(traktClient.traktClient.search.id).not.toHaveBeenCalled();
+      expect(traktClient.searchByTraktId).not.toHaveBeenCalled();
     });
 
-    it('falls back to search.id extended=full when getImages has no poster', async () => {
+    it('falls back to the client search (cached/budgeted) when getImages has no poster', async () => {
       const traktClient = {
         getImages: jest.fn().mockResolvedValue({}),
-        traktClient: {
-          search: {
-            id: jest.fn().mockResolvedValue([
-              {
-                movie: {
-                  images: {
-                    poster: [
-                      'media.trakt.tv/images/movies/000/000/001/posters/medium/y.jpg.webp',
-                    ],
-                  },
-                },
+        searchByTraktId: jest.fn().mockResolvedValue([
+          {
+            movie: {
+              images: {
+                poster: [
+                  'media.trakt.tv/images/movies/000/000/001/posters/medium/y.jpg.webp',
+                ],
               },
-            ]),
+            },
           },
-        },
+        ]),
       };
       const item = {
         type: 'movie',
@@ -140,12 +136,7 @@ describe('poster_helper', () => {
       await expect(posterUrlForCandidate(traktClient, item)).resolves.toBe(
         'https://media.trakt.tv/images/movies/000/000/001/posters/medium/y.jpg',
       );
-      expect(traktClient.traktClient.search.id).toHaveBeenCalledWith({
-        id_type: 'trakt',
-        id: 1,
-        type: 'movie',
-        extended: 'full',
-      });
+      expect(traktClient.searchByTraktId).toHaveBeenCalledWith('movie', 1);
     });
   });
 });

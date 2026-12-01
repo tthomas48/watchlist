@@ -26,7 +26,7 @@ sequenceDiagram
     API-->>Android: status, participants, candidates
   end
   Phone->>API: POST /join
-  Phone->>API: POST /start (participantId)
+  Phone->>API: POST /start (participantId, participantToken)
   Note over Android: Android never calls /start
   API-->>Android: active → final → complete
   Android->>API: POST /play-winner (Bearer)
@@ -43,15 +43,15 @@ sequenceDiagram
 Host-only requests use:
 
 ```http
-Authorization: Bearer <trakt_access_token>
+Authorization: Bearer <wl_ API token>
 Content-Type: application/json
 ```
 
 Endpoints that require auth: `POST /api/vote-sessions`, `POST /api/vote-sessions/:code/play-winner`, `POST /api/vote-sessions/:code/cancel`, `GET /api/lists`.
 
-Polling (`GET /api/vote-sessions/:code`) and poster URLs require **no** auth.
+Polling (`GET /api/vote-sessions/:code`) and poster URLs require **no** auth. Open vote routes are rate-limited per IP (300/min session reads, 120/min posters, 30/min join/start/vote): poll every ~5s, not faster.
 
-Optional: `POST /api/auth/device` with body `{ "token": "<trakt_access_token>" }` establishes a cookie session if other APIs need it. Bearer alone is sufficient for the voting host flow.
+Optional: `POST /api/auth/device` with body `{ "token": "<wl_ API token>" }` establishes a cookie session if other APIs need it. Bearer alone is sufficient for the voting host flow. (Tokens are minted per account from Settings → API tokens; there are no per-user Trakt tokens anymore.)
 
 ## Start Voting button — full flow
 
@@ -317,7 +317,7 @@ fun posterUrl(baseUrl: String, imageUrl: String): String =
 2. [ ] `GET /api/lists` → user picks list
 3. [ ] **Start Voting** → `POST /api/vote-sessions` with Bearer
 4. [ ] Render QR from `joinUrl` (not from `code` alone, unless you rebuild `{base}/vote/{code}`)
-5. [ ] Poll `GET /api/vote-sessions/:code` every ~1s
+5. [ ] Poll `GET /api/vote-sessions/:code` every ~5s (per-IP read budget is 300/min)
 6. [ ] Lobby: show participant count; wait for phones to start
 7. [ ] Round 1 / final: show candidates and vote progress
 8. [ ] Complete: show winner + Play → `POST /play-winner`

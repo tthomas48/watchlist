@@ -1,0 +1,88 @@
+# Hosted Watchlist stack (docs/multitenant/PHASE5_DEPLOY_DOCS.md §2).
+#
+# Prerequisites:
+#   1. Copy .env.example → .env and fill APP_URL, SESSION_SECRET,
+#      TRAKT_CLIENT_ID/SECRET, SMTP_* (required for signup/login links),
+#      TRUST_PROXY=1, and optional WEBAUTHN_RP_ID / SENTRY_DSN / RAPIDAPI_KEY.
+#   2. Point DNS at this host; put a TLS terminator in front (see
+#      deploy/Caddyfile.example). The app listens on 8000 inside the
+#      compose network — do not publish it publicly without the proxy.
+#   3. First boot creates meta.sqlite via auto-migrate. Complete the
+#      setup wizard (or set ADMIN_EMAIL) before opening signup.
+#   4. Once: `docker compose -f compose.hosted.yml run --rm app pnpm run trakt:app-auth`
+#      then confirm GET /api/capabilities → { traktAppConfigured: true }.
+#
+# Episode badges: the `sweep` sidecar runs scripts/episode-sweep.js daily
+# at 04:00 via supercronic. A non-zero exit fails the container (alert via
+# your orchestrator). Unscheduled installs still get badges from the
+# in-app "Check for new episodes" button.
+
+services:
+  app:
+    image: ghcr.io/tthomas48/watchlist:latest
+    # Or build locally: build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /usr/src/watchlist/data
+      BIND_HOST: 0.0.0.0
+      PORT: "8000"
+      # Required behind Caddy/nginx — see .env.example TRUST_PROXY notes.
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+    volumes:
+      - watchlist-data:/usr/src/watchlist/data
+    # Bound to loopback only: the reverse proxy reaches `app:8000` on the
+    # compose network. Drop this publish entirely if the proxy is also
+    # in this compose file.
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-qO-",
+          "http://127.0.0.1:8000/api/auth/status",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  sweep:
+    image: ghcr.io/tthomas48/watchlist:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /usr/src/watchlist/data
+    volumes:
+      - watchlist-data:/usr/src/watchlist/data
+      - ./deploy/crontab:/crontab:ro
+    # supercronic is installed in the image (see Dockerfile). A failing
+    # sweep exits non-zero and trips restart/alerting.
+    entrypoint: ["/usr/local/bin/supercronic", "/crontab"]
+    depends_on:
+      app:
+        condition: service_started
+
+  # Optional: uncomment to run Caddy in the same stack. Otherwise use a
+  # host-level Caddy/nginx with deploy/Caddyfile.example.
+  # caddy:
+  #   image: caddy:2
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./deploy/Caddyfile.example:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #     - caddy-config:/config
+  #   depends_on:
+  #     - app
+
+volumes:
+  watchlist-data:
+  # caddy-data:
+  # caddy-config:

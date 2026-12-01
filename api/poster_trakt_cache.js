@@ -1,4 +1,5 @@
 const path = require('path');
+const paths = require('./paths');
 
 const ALLOWED_MEDIA_TYPES = new Set(['movie', 'show', 'episode']);
 
@@ -12,8 +13,12 @@ function parseTraktIdParam(raw) {
   return /^\d+$/.test(s) ? s : null;
 }
 
+/**
+ * Shared, content-addressed by trakt id — identical posters for every user,
+ * so one cache directory serves the whole install.
+ */
 function traktPosterDir() {
-  return path.join(__dirname, '../data/img/trakt');
+  return paths.traktImgDir();
 }
 
 /**

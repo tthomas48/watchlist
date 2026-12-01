@@ -1,40 +1,33 @@
 const debug = require('debug')('watchlist:migration');
-const { Watchable } = require('../models');
 
 /** @type {import('sequelize-cli').Migration} */
 module.exports = {
   async up(queryInterface, Sequelize) {
-    // frist we're going to add a web_url field to the watchables table
-    // second we're going to get all Watchables including urls
-    // third we're going to find the urls that matches 'web'
-    // and assign its value to the web_url field
-    // fourth we're going to save all the watchables
-    // fifth we're going to drop the watchable_urls table
+    // first we're going to add a web_url field to the watchables table
+    // second we're going to find the url rows that match 'web'
+    // and assign their value to the matching watchable's web_url field
+    // third we're going to drop the watchable_urls table
     const urls = await queryInterface.sequelize.query(
       'SELECT * FROM "WatchableUrls"',
       { type: Sequelize.QueryTypes.SELECT },
     );
-    // await queryInterface.removeColumn('Watchables', 'web_url');
     await queryInterface.addColumn('Watchables', 'web_url', {
       type: Sequelize.STRING,
     });
 
-    const watchables = await Watchable.findAll({ attributes: ['id', 'title', 'sortable_title'] });
-    const tasks = [];
-    for (let i = 0; i < watchables.length; i += 1) {
-      const webUrl = urls.find((url) => url.watchable_id === watchables[i].id && url.service_type === 'web');
-      if (webUrl) {
-        watchables[i].web_url = webUrl.url;
-        tasks.push((async () => {
-          try {
-            await watchables[i].save({ fields: ['web_url'] });
-          } catch (e) {
-            debug('error trying to save', watchables[i], e);
-          }
-        })());
+    const webUrls = urls.filter((url) => url.service_type === 'web');
+    for (let i = 0; i < webUrls.length; i += 1) {
+      const webUrl = webUrls[i];
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await queryInterface.sequelize.query(
+          'UPDATE "Watchables" SET web_url = :url WHERE id = :id',
+          { replacements: { url: webUrl.url, id: webUrl.watchable_id } },
+        );
+      } catch (e) {
+        debug('error trying to save', webUrl, e);
       }
     }
-    await Promise.all(tasks);
 
     await queryInterface.dropTable('WatchableUrls');
   },

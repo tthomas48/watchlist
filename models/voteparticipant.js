@@ -16,6 +16,10 @@ module.exports = (sequelize, DataTypes) => {
     vote_session_id: DataTypes.UUID,
     display_name: DataTypes.STRING,
     joined_at: DataTypes.DATE,
+    // sha256 of the per-participant voting secret (phase 4); presented
+    // alongside the id on start/vote so a code holder cannot vote as
+    // another participant.
+    token_hash: DataTypes.STRING,
   }, {
     sequelize,
     modelName: 'VoteParticipant',

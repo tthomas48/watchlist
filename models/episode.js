@@ -24,6 +24,15 @@ module.exports = (sequelize, DataTypes) => {
   }, {
     sequelize,
     modelName: 'Episode',
+    indexes: [
+      // Data-level guard (migration 20261201010000): overlapping episode
+      // checks insert duplicates as a constraint rejection, never rows.
+      {
+        unique: true,
+        fields: ['watchable_id', 'season', 'episode'],
+        name: 'episodes_watchable_season_episode',
+      },
+    ],
   });
   return Episode;
 };

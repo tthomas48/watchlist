@@ -2,6 +2,7 @@ node_modules
 npm-debug.log
 pnpm-debug.log*
 .env
+.git
 data
 build
 frontend/build

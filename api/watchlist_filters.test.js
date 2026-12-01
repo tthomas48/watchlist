@@ -63,30 +63,30 @@ describe('watchlist_filters', () => {
 
   describe('buildWatchlistWhere', () => {
     it('always scopes to list and excludes hidden by default', () => {
-      const where = buildWatchlistWhere({ traktListId: 'list-1' });
+      const where = buildWatchlistWhere({ listId: 1 });
       expect(where[Op.and]).toEqual(
         expect.arrayContaining([
-          { trakt_list_id: 'list-1' },
+          { list_id: 1 },
           { [Op.or]: [{ hidden: false }, { hidden: null }] },
         ]),
       );
     });
 
     it('requires non-empty web_url by default (playable-only)', () => {
-      const playable = buildWatchlistWhere({ traktListId: 'list-1' });
-      const all = buildWatchlistWhere({ traktListId: 'list-1', video_store: true });
+      const playable = buildWatchlistWhere({ listId: 1 });
+      const all = buildWatchlistWhere({ listId: 1, video_store: true });
       expect(playable[Op.and].length).toBe(all[Op.and].length + 1);
     });
 
     it('omits web_url filter when video_store is true', () => {
-      const playable = buildWatchlistWhere({ traktListId: 'list-1' });
-      const all = buildWatchlistWhere({ traktListId: 'list-1', video_store: true });
+      const playable = buildWatchlistWhere({ listId: 1 });
+      const all = buildWatchlistWhere({ listId: 1, video_store: true });
       expect(all[Op.and].length).toBeLessThan(playable[Op.and].length);
     });
 
     it('ANDs decade, media_type, and q (genre/mood covered by integration tests)', () => {
       const where = buildWatchlistWhere({
-        traktListId: 'list-1',
+        listId: 1,
         genre: 'comedy',
         mood: 'light',
         decade: 1980,
@@ -106,7 +106,7 @@ describe('watchlist_filters', () => {
     });
 
     it('omits hidden exclusion when showHidden', () => {
-      const where = buildWatchlistWhere({ traktListId: 'list-1', showHidden: true });
+      const where = buildWatchlistWhere({ listId: 1, showHidden: true });
       const hasHidden = where[Op.and].some(
         (c) => c[Op.or] && JSON.stringify(c).includes('hidden'),
       );
@@ -114,7 +114,7 @@ describe('watchlist_filters', () => {
     });
 
     it('ANDs personId via WatchablePeople subquery', () => {
-      const where = buildWatchlistWhere({ traktListId: 'list-1', personId: 7 });
+      const where = buildWatchlistWhere({ listId: 1, personId: 7 });
       const personClause = where[Op.and].find((c) => c.id && c.id[Op.in]);
       expect(personClause).toBeTruthy();
       expect(String(personClause.id[Op.in].val || personClause.id[Op.in])).toContain(

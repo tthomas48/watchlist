@@ -24,11 +24,17 @@ Add the ability to mark as completely watched, and check for new episodes
 MUI has ratings - we could add that feature
 
 Later
-* Allow configuring different databases
-* Allow not using trakt.tv
+* ~~Allow configuring different databases~~ (done: per-account tenant SQLite under `DATA_DIR`)
+* ~~Allow not using trakt.tv~~ (done: Trakt is optional read-only metadata; lists/auth are local)
 * Add more info on how to setup trakt.tv for auth
-* Investigate if the adb code can be moved into the browser. 
+* Investigate if the adb code can be moved into the browser.
     * There's no reason a server instance couldn't be shared between multiple unrelated user accounts.
+      (Future local-agent story for hosted ADB — keep.)
+* Security: helmet ships with CSP disabled — MUI/Emotion injects inline
+  <style> elements at runtime, which a default CSP blocks. Turn a real
+  nonce/hash-based CSP on (needs plumbing through the Vite build and
+  index.html; revisit helmet's frameguard at the same time — it is off
+  so Home Assistant panel embedding keeps working).
 
 
   Scrobbling:

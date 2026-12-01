@@ -298,7 +298,7 @@ const AddItem = ({ list }) => {
   const [selectedPeople, setSelectedPeople] = useState([]);
   const debouncedSearch = useDebounced(searchQuery, 800);
   const open = Boolean(anchorEl);
-  const listReady = Boolean(list?.user?.username && list?.ids?.trakt != null);
+  const listReady = Boolean(list && list.id != null);
 
   const capabilitiesQuery = useQuery({
     queryKey: ['capabilities'],
@@ -375,6 +375,9 @@ const AddItem = ({ list }) => {
 
   const addTraktMutation = useMutation({
     mutationFn: async () => {
+      if (!list || list.id == null) {
+        throw new Error('Select a list first');
+      }
       if (!pickedRow) {
         throw new Error('Select a title');
       }
@@ -383,22 +386,25 @@ const AddItem = ({ list }) => {
       if (!id || (type !== 'show' && type !== 'movie')) {
         throw new Error('Invalid selection');
       }
-      const addRes = await api.traktAddToList(list, type, id);
-      const rows = Array.isArray(addRes?.watchables) ? addRes.watchables : [];
-      const added = rows.find((w) => String(w.trakt_id) === String(id)
-        && w.media_type === type);
-      if (added?.id) {
+      // No Trakt write: hydrate + store locally (phase 2).
+      const added = await api.addItemToList(list.id, {
+        type,
+        traktId: id,
+        personIds: selectedPeople.map((p) => p.id),
+      });
+      if (added?.id && providerPick?.link) {
+        // Persist the chosen streaming link (the add route leaves web_url
+        // empty; this is the same explicit save the old flow performed).
         await api.saveWatchable(added.id, {
           hidden: added.hidden,
           comment: added.comment,
           noautoadvance: added.noautoadvance,
-          webUrl: providerPick?.link ?? '',
-          streamingServiceId: providerPick?.serviceId ?? null,
-          streamingAddonId: providerPick?.addonId ?? null,
-          personIds: selectedPeople.map((p) => p.id),
+          webUrl: providerPick.link,
+          streamingServiceId: providerPick.serviceId ?? null,
+          streamingAddonId: providerPick.addonId ?? null,
         });
       }
-      return addRes;
+      return added;
     },
   });
 
@@ -409,10 +415,12 @@ const AddItem = ({ list }) => {
       if (!title) {
         throw new Error('Enter a title');
       }
+      if (!list || list.id == null) {
+        throw new Error('Select a list first');
+      }
       const watchable = {
-        local: true,
         title,
-        trakt_list_id: list.ids.trakt,
+        list_id: list.id,
         noautoadvance: true,
         personIds: selectedPeople.map((p) => p.id),
       };
@@ -424,6 +432,15 @@ const AddItem = ({ list }) => {
     queryClient.invalidateQueries({ queryKey: ['watchlist'] });
     closeAddDialog();
     handleClose();
+  };
+
+  const handleAddError = (e) => {
+    // handleResponse already surfaced the toast. A duplicate add (409) is
+    // effectively a success state — the title is on the list — so close
+    // and refresh like a normal add instead of dead-ending the dialog.
+    if (/is already on/.test(String(e?.message || ''))) {
+      afterAddSuccess();
+    }
   };
 
   const addDialog = (
@@ -566,7 +583,10 @@ const AddItem = ({ list }) => {
         <Button
           variant="contained"
           disabled={!pickedRow || addTraktMutation.isPending}
-          onClick={() => addTraktMutation.mutate(undefined, { onSuccess: afterAddSuccess })}
+          onClick={() => addTraktMutation.mutate(undefined, {
+            onSuccess: afterAddSuccess,
+            onError: handleAddError,
+          })}
         >
           Add to list
         </Button>

@@ -9,6 +9,7 @@ import StreamingAccess from './StreamingAccess';
 import Settings from './Settings';
 import MoodsSettings from './MoodsSettings';
 import PeopleSettings from './PeopleSettings';
+import AccountSettings from './AccountSettings';
 
 const StreamingSettingsContext = createContext(null);
 
@@ -87,6 +88,11 @@ export function StreamingSettingsProvider({ children }) {
               id="streaming-settings-tab-3"
               aria-controls="streaming-settings-tabpanel-3"
             />
+            <Tab
+              label="Account"
+              id="streaming-settings-tab-4"
+              aria-controls="streaming-settings-tabpanel-4"
+            />
           </Tabs>
         </DialogTitle>
         <DialogContent dividers>
@@ -101,6 +107,9 @@ export function StreamingSettingsProvider({ children }) {
           </TabPanel>
           <TabPanel value={tab} index={3}>
             <PeopleSettings onClose={closeDialog} embedded />
+          </TabPanel>
+          <TabPanel value={tab} index={4}>
+            <AccountSettings onClose={closeDialog} embedded />
           </TabPanel>
         </DialogContent>
       </Dialog>

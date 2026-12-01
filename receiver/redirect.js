@@ -1,4 +1,4 @@
-/* eslint-disable class-methods-use-this, no-unused-vars */
+/* eslint-disable no-unused-vars */
 const ProviderFactory = require('./providers/factory');
 
 class Redirect {
@@ -19,4 +19,4 @@ class Redirect {
     // NOOP;
   }
 }
-module.exports = new Redirect();
+module.exports = Redirect;

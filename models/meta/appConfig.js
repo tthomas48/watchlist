@@ -3,22 +3,30 @@ const {
 } = require('sequelize');
 
 module.exports = (sequelize, DataTypes) => {
-  class RefreshStatus extends Model {
+  class AppConfig extends Model {
     /**
      * Helper method for defining associations.
      * This method is not a part of Sequelize lifecycle.
      * The `models/index` file will call this method automatically.
      */
-    static associate() {
+    static associate(/* models */) {
       // define association here
     }
   }
-  RefreshStatus.init({
-    trakt_list_id: DataTypes.STRING,
-    lastRefresh: DataTypes.DATE,
+  AppConfig.init({
+    key: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      primaryKey: true,
+    },
+    value: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+    },
   }, {
     sequelize,
-    modelName: 'RefreshStatus',
+    modelName: 'AppConfig',
+    tableName: 'AppConfig',
   });
-  return RefreshStatus;
+  return AppConfig;
 };

@@ -55,7 +55,10 @@ function VoteHost() {
   const sessionQuery = useQuery({
     queryKey: ['vote-session-host', code],
     queryFn: () => fetchVoteSession(code),
-    refetchInterval: 1000,
+    // 5s cadence (phase 4): the open vote routes are rate-limited per IP,
+    // so the poll interval leaves headroom for votes and poster fetches
+    // under the read budget.
+    refetchInterval: 5000,
   });
 
   const playMutation = useMutation({

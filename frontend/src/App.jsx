@@ -1,17 +1,21 @@
 import { useState, useEffect } from 'react';
 import {
   Link as RouterLink,
+  Navigate,
   Outlet,
+  useLocation,
 } from 'react-router-dom';
 import {
   Typography, Toolbar, Container, AppBar, IconButton, Menu, MenuItem, Box,
   ToggleButton, ToggleButtonGroup, Tooltip,
 } from '@mui/material';
+import { useQuery } from '@tanstack/react-query';
 import Grid from '@mui/material/Grid';
 import MenuIcon from '@mui/icons-material/Menu';
+import Api from './service/api';
 import ListPicker from './ListPicker';
 import PlayerPicker from './PlayerPicker';
-import RefreshButton from './RefreshButton';
+import CheckEpisodesButton from './CheckEpisodesButton';
 import { StreamingSettingsProvider, StreamingSettingsMenuItem } from './StreamingSettingsDialog';
 import ShowHiddenButton from './ShowHiddenButton';
 import ReconnectButton from './ReconnectButton';
@@ -24,6 +28,7 @@ import MessageContextWrapper from './context/MessageContext';
 import { WatchableEditProvider, useWatchableEdit } from './WatchableEditDialog';
 import { WatchableDetailProvider, useWatchableDetail } from './WatchableDetailDialog';
 import { defaultBrowseFilters } from './browseFilters';
+import PasskeyPrompt from './PasskeyPrompt';
 
 function AppTitle() {
   const { closeEdit } = useWatchableEdit();
@@ -63,11 +68,57 @@ const viewModeByListKey = 'watchlist.viewModeByList';
 const videoStoreByListKey = 'watchlist.videoStoreByList';
 
 function listIdFromList(list) {
-  if (list?.ids?.trakt == null) return null;
-  return String(list.ids.trakt);
+  // Local list rows (phase 2); the id keys per-list view preferences.
+  if (list?.id == null) return null;
+  return String(list.id);
+}
+
+/**
+ * Auth gate for the app shell: first run (setupRequired) goes to /setup,
+ * otherwise a missing session (getMe returns null on 401) goes to /login
+ * with the current location as returnTo. getMe deliberately bypasses
+ * handleResponse so the gate cannot trigger its 401 redirect loop.
+ * @returns {{ loading: boolean, redirect: string|null }}
+ */
+function useAuthBootstrap() {
+  const location = useLocation();
+  const statusQuery = useQuery({
+    queryKey: ['auth-status'],
+    queryFn: async () => Api.getAuthStatus(),
+    retry: false,
+    staleTime: 60 * 1000,
+  });
+  const setupRequired = Boolean(statusQuery.data?.setupRequired);
+  const meQuery = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: async () => Api.getMe(),
+    enabled: statusQuery.isFetched && !setupRequired,
+    retry: false,
+    staleTime: 60 * 1000,
+  });
+
+  if (setupRequired) {
+    return { loading: false, redirect: '/setup' };
+  }
+  if (!statusQuery.isFetched || meQuery.isPending) {
+    return { loading: true, redirect: null };
+  }
+  if (meQuery.isError) {
+    // Other failures: render the shell and let its data queries surface
+    // errors (handleResponse redirects on a real 401).
+    return { loading: false, redirect: null };
+  }
+  if (meQuery.data == null) {
+    const returnTo = encodeURIComponent(
+      `${location.pathname}${location.search}`,
+    );
+    return { loading: false, redirect: `/login?returnTo=${returnTo}` };
+  }
+  return { loading: false, redirect: null };
 }
 
 function App() {
+  const auth = useAuthBootstrap();
   const [anchorEl, setAnchorEl] = useState(null);
   const open = Boolean(anchorEl);
   const handleClick = (event) => {
@@ -136,11 +187,17 @@ function App() {
   };
 
   // 80px margin is space for remote control
+  if (auth.redirect) {
+    return <Navigate to={auth.redirect} replace />;
+  }
+  if (auth.loading) {
+    return null;
+  }
   return (
     <Container maxWidth={false} sx={{ bgcolor: 'background.default', minHeight: '100vh', marginBottom: '80px' }}>
       <WatchableEditProvider>
-      <StreamingSettingsProvider>
       <MessageContextWrapper>
+      <StreamingSettingsProvider>
       <WatchableDetailProvider>
         <AppBar
           position="static"
@@ -199,7 +256,7 @@ function App() {
                   }}
                 >
                   <MenuItem onClick={handleClose}>
-                    <RefreshButton list={list} sort={sort}></RefreshButton>
+                    <CheckEpisodesButton list={list}></CheckEpisodesButton>
                   </MenuItem>
                   <MenuItem
                     onClick={(e) => {
@@ -294,9 +351,10 @@ function App() {
             </Grid>
           </Grid>
         </Box>
+        <PasskeyPrompt />
       </WatchableDetailProvider>
-      </MessageContextWrapper>
       </StreamingSettingsProvider>
+      </MessageContextWrapper>
       </WatchableEditProvider>
     </Container >
   );

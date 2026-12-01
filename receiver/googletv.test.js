@@ -1,5 +1,7 @@
 // global test, expect
-const GoogleTV = require('./googletv');
+const GoogleTVClass = require('./googletv');
+
+const GoogleTV = new GoogleTVClass();
 
 test('play returns Max intent params for play.hbomax.com', async () => {
   const uri = 'https://play.hbomax.com/show/8c11d041-6b71-4e54-8369-fdb310e063b8';

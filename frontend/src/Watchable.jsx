@@ -27,17 +27,8 @@ function a11yProps(index) {
 }
 
 function canDeleteWatchable(item) {
-  if (!item) {
-    return false;
-  }
-  if (item.local) {
-    return true;
-  }
-  return Boolean(
-    item.trakt_list_id
-    && item.trakt_id
-    && (item.media_type === 'movie' || item.media_type === 'show'),
-  );
+  // Phase 2: deletion is purely local — every row can be removed.
+  return Boolean(item);
 }
 
 function CustomTabPanel(props) {
