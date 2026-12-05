@@ -19,7 +19,7 @@ import {
 
 function showItem(item, player, saveWatchableMutation, notifications, list) {
   return (
-    <Grid size={{ xs: 6, md: 3 }} key={`${item.id}.wrapper`} sx={{ display: 'flex', alignItems: 'stretch' }}>
+    <Grid size={{ xs: 6, md: 3 }} key={`${item.id}.wrapper`} sx={{ display: 'flex' }}>
       <WatchlistItem key={item.id} item={item} player={player}
         saveWatchable={saveWatchableMutation.mutate}
         notifications={notifications}

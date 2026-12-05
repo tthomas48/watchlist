@@ -10,7 +10,7 @@ function ShowHiddenButton({ showHidden, setShowHidden }) {
         setShowHidden(!showHidden);
       }}
     >
-      <CheckIcon /> { showHidden ? 'Hide' : 'Show' }
+      <CheckIcon /> { showHidden ? 'Hide Hidden' : 'Show Hidden' }
     </ToggleButton>
   );
 }

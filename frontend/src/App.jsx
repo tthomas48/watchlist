@@ -275,9 +275,11 @@ function App() {
                     <ShowHiddenButton showHidden={showHidden}
                       setShowHidden={setShowHidden}></ShowHiddenButton>
                   </MenuItem>
+                  {player !== 'adb-googletv' ? null : (
                   <MenuItem onClick={handleClose}>
                     <ReconnectButton player={player}></ReconnectButton>
                   </MenuItem>
+                  )}
                   <StreamingSettingsMenuItem onMenuClose={handleClose} />
                 </Menu>
               </Box>

@@ -331,7 +331,7 @@ async function createLegacyDb(sqlitePath) {
       id: 1,
       trakt_list_id: '10',
       watchable_id: 2,
-      message: 'New episodes.',
+      message: 'new episodes',
     }),
     insert(sequelize, 'People', {
       id: 1,

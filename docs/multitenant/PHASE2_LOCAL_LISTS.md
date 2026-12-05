@@ -70,8 +70,8 @@ Extract `refreshEpisodes`'s diff logic into
 checkWatchableEpisodes(req.tenant.models, watchable)   // one show
 // getSeasons(trakt_id) → diff against local Episodes
 // create missing Episode rows; emit Notifications:
-//   'New season.'  when remote max season > local max season (local > 0)
-//   'New episodes.' when latest-season episode count grew
+//   'new season'  when remote max season > local max season (local > 0)
+//   'new episodes' when latest-season episode count grew
 checkListEpisodes(req.tenant.models, listId)           // concurrency cap 5
 ```
 

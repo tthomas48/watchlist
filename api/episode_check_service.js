@@ -83,8 +83,8 @@ async function addNotification(models, watchable, message) {
  * One show: fetch remote seasons, diff against local Episodes, create the
  * missing rows (findOrCreate so overlapping checks are harmless), and
  * notify on the diff:
- *   'New season.'  when the remote max season grew beyond a non-empty local set
- *   'New episodes.' when the latest season's highest episode number grew
+ *   'new season'  when the remote max season grew beyond a non-empty local set
+ *   'new episodes' when the latest season's highest episode number grew
  *
  * Fixes the two refreshEpisodes bugs: notification writes are awaited (never
  * pushed into an already-started Promise.all), and empty episode maps no
@@ -164,17 +164,17 @@ async function checkWatchableEpisodes(models, watchable) {
   const maxExistingSeason = localSeasons.length ? Math.max(...localSeasons) : 0;
 
   if (maxExistingSeason > 0 && maxRemoteSeason > maxExistingSeason) {
-    debug(`New season for ${watchable.title}`);
-    const notified = await addNotification(models, watchable, 'New season.');
+    debug(`new season for ${watchable.title}`);
+    const notified = await addNotification(models, watchable, 'new season');
     if (notified) {
-      notifications.push('New season.');
+      notifications.push('new season');
     }
   } else if (maxRemoteSeason === maxExistingSeason
     && remoteEpisodeMap[maxRemoteSeason] > (existingEpisodeMap[maxRemoteSeason] || 0)) {
-    debug(`New episodes for ${watchable.title}`);
-    const notified = await addNotification(models, watchable, 'New episodes.');
+    debug(`new episodes for ${watchable.title}`);
+    const notified = await addNotification(models, watchable, 'new episodes');
     if (notified) {
-      notifications.push('New episodes.');
+      notifications.push('new episodes');
     }
   }
 

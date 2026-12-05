@@ -115,7 +115,7 @@ describe('episode_sweep', () => {
       expect(episodes.length).toBe(2);
       // eslint-disable-next-line no-await-in-loop
       const notification = await seeded.tenant.models.Notification.findOne();
-      expect(notification.message).toBe('New episodes.');
+      expect(notification.message).toBe('new episodes');
       expect(notification.list_id).toBe(seeded.list.id);
       expect(notification.watchable_id).toBe(seeded.show.id);
     }

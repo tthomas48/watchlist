@@ -30,7 +30,6 @@ import CommentButton from './CommentButton';
 import ForRentTicketIcon from './ForRentTicketIcon';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
-import getStreamingServiceIcon from './streamingServiceIcon';
 import { useWatchableDetail } from './WatchableDetailDialog';
 import PersonAvatar from './PersonAvatar';
 
@@ -96,7 +95,36 @@ function WatchlistItem({
   const detailAction = () => openDetail(item, player);
 
   const showInfoNotification = notification != null && !closedNotification;
-  const serviceIcon = getStreamingServiceIcon(item.streaming_service_id);
+
+  var sidebarStyle = {
+    writingMode: 'vertical-rl',
+    transform: 'rotate(180deg)',
+    flex: '0 0 auto',
+    padding: '0 0 0 0',
+    margin: '0 0 0 0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '2.5em',
+    display: 'flex',
+    fontSize: '1.25em',
+  };
+  var sidebar = '';
+  if (!item.web_url) {
+    sidebar = (<Alert
+      sx={sidebarStyle}
+      severity="warning">No url has been specified.</Alert>);
+  } else if (showInfoNotification) {
+    sidebar = (<Box sx={sidebarStyle}>
+      {notification.message} on {item.streaming_service_id}
+    </Box>);
+  } else {
+    sidebar = (<Box sx={sidebarStyle}>
+      {item.streaming_service_id}
+    </Box>
+    );
+  }
+
+
 
   return (
     <Card
@@ -107,9 +135,10 @@ function WatchlistItem({
         display: 'flex',
         flexDirection: 'column',
         bgcolor: 'background.paper',
-        borderRadius: 2,
+        cornerShape: 'squircle',
+        borderRadius: 5,
         border: `1px solid ${alpha(theme.palette.primary.main, 0.15)}`,
-        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+        boxShadow: '0 8px 24px hsla(0, 0%, 0%, 0.45)',
         backgroundImage: `linear-gradient(180deg, ${alpha(theme.palette.primary.main, 0.06)} 0%, transparent 48px)`,
         transition: 'box-shadow 0.25s ease, transform 0.25s ease',
         '&:hover': {
@@ -131,223 +160,116 @@ function WatchlistItem({
         },
       })}
     >
-      <Box
-        sx={{
-          position: 'relative',
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          minHeight: 0,
-        }}
-      >
-        <CardActionArea
-          onClick={detailAction}
+      <Box>
+          <CardActionArea
+            onClick={detailAction}
+            sx={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'stretch',
+              minHeight: 0,
+            }}
+          >
+
+        {sidebar}
+
+        <Box
           sx={{
+            position: 'relative',
             flex: 1,
             display: 'flex',
             flexDirection: 'column',
-            alignItems: 'stretch',
             minHeight: 0,
+            maxWidth: 'calc(100% - 2.5em)',
           }}
         >
-          <CardHeader
-            title={item.title}
-            slotProps={{
-              title: {
-                noWrap: true,
-                sx: {
-                  color: 'primary.main',
-                  fontSize: '1rem',
-                  fontWeight: 600,
+            <CardHeader
+              title={item.title}
+              slotProps={{
+                title: {
+                  noWrap: true,
+                  sx: {
+                    color: 'primary.main',
+                    fontSize: '1rem',
+                    fontWeight: 600,
+                  },
                 },
-              },
-            }}
-            sx={{
-              overflow: 'hidden',
-              flexShrink: 0,
-              '& .MuiCardHeader-content': { overflow: 'hidden' },
-            }}
-          />
-          <Box
-            sx={{
-              position: 'relative',
-              width: '100%',
-              aspectRatio: '2 / 3',
-              flexShrink: 0,
-            }}
-          >
+              }}
+              sx={{
+                overflow: 'hidden',
+                flexShrink: 0,
+                '& .MuiCardHeader-content': { overflow: 'hidden' },
+              }}
+            />
             <Box
               sx={{
-                position: 'absolute',
-                inset: 0,
-                bgcolor: '#000',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                overflow: 'hidden',
+                position: 'relative',
+                width: '100%',
+                aspectRatio: '2 / 3',
+                flexShrink: 0,
               }}
             >
               <Box
-                className="watchlist-poster-img"
-                component="img"
-                src={`/api/img/${item.id}`}
-                alt={item.title}
-                sx={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'contain',
-                  objectPosition: 'center',
-                  display: 'block',
-                  transition: 'transform 0.25s ease',
-                }}
-              />
-            </Box>
-
-            {serviceIcon && (
-              <Box
                 sx={{
                   position: 'absolute',
-                  top: 8,
-                  right: 8,
-                  zIndex: 1,
-                  pointerEvents: 'none',
-                  width: 48,
-                  height: 48,
-                  borderRadius: '50%',
+                  inset: 0,
+                  bgcolor: '#000',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                   overflow: 'hidden',
-                  bgcolor: 'primary.main',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.28)',
-                  border: '2px solid rgba(255,255,255,0.35)',
                 }}
               >
-                {serviceIcon.type === 'img' ? (
-                  <Box
-                    component="img"
-                    src={serviceIcon.src}
-                    alt={serviceIcon.alt}
-                    sx={{
-                      width: 44,
-                      height: 44,
-                      objectFit: 'contain',
-                      filter: 'drop-shadow(0 0 0.5px rgba(0,0,0,0.15))',
-                    }}
-                  />
-                ) : (
-                  <LiveTv
-                    sx={{ width: 44, height: 44, color: 'primary.contrastText' }}
-                    titleAccess={serviceIcon.alt}
-                  />
-                )}
+                <Box
+                  className="watchlist-poster-img"
+                  component="img"
+                  src={`/api/img/${item.id}`}
+                  alt={item.title}
+                  sx={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                    objectPosition: 'center',
+                    display: 'block',
+                    transition: 'transform 0.25s ease',
+                  }}
+                />
               </Box>
-            )}
 
-            {!serviceIcon
-              && item.streaming
-              && item.streaming.checkedAt
-              && !item.streaming.stale
-              && Array.isArray(item.streaming.subscription)
-              && item.streaming.subscription.length === 0 && (
-              <Box
-                sx={{
-                  position: 'absolute',
-                  top: 4,
-                  right: 4,
-                  zIndex: 1,
-                  pointerEvents: 'none',
-                  width: 52,
-                  height: 52,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.55))',
-                }}
-                aria-label="No subscription match; rent options may be available"
-                title="For rent — rent / buy options may be available"
-              >
-                <ForRentTicketIcon sx={{ width: 48, height: 48, color: 'primary.main' }} />
-              </Box>
-            )}
+              {getRecommenders(item)}
 
-            {Array.isArray(item.recommenders) && item.recommenders.length > 0 && (
-              <Box
-                sx={{
-                  position: 'absolute',
-                  top: 8,
-                  left: 8,
-                  zIndex: 1,
-                  pointerEvents: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                }}
-                title={item.recommenders.map((p) => p.name).join(', ')}
-                aria-label={`Recommended by ${item.recommenders.map((p) => p.name).join(', ')}`}
-              >
-                {item.recommenders.slice(0, 2).map((person, index) => (
-                  <PersonAvatar
-                    key={person.id}
-                    person={person}
-                    size={48}
-                    sx={{
-                      ml: index === 0 ? 0 : -1.5,
-                      zIndex: 2 - index,
-                    }}
-                  />
-                ))}
-                {item.recommenders.length > 2 && (
+
+              {!item.web_url
+                && item.streaming
+                && item.streaming.checkedAt
+                && !item.streaming.stale
+                && Array.isArray(item.streaming.subscription)
+                && item.streaming.subscription.length === 0 && (
                   <Box
                     sx={{
-                      ml: -1.5,
-                      zIndex: 0,
-                      width: 48,
-                      height: 48,
-                      borderRadius: '50%',
-                      bgcolor: 'primary.main',
-                      color: 'primary.contrastText',
+                      position: 'absolute',
+                      top: 4,
+                      right: 4,
+                      zIndex: 1,
+                      pointerEvents: 'none',
+                      width: 52,
+                      height: 52,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      boxShadow: '0 2px 8px rgba(0,0,0,0.28)',
-                      border: '2px solid rgba(255,255,255,0.35)',
-                      fontWeight: 700,
-                      fontSize: 14,
+                      filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.55))',
                     }}
+                    aria-label="No subscription match; rent options may be available"
+                    title="For rent — rent / buy options may be available"
                   >
-                    {`+${item.recommenders.length - 2}`}
+                    <ForRentTicketIcon sx={{ width: 48, height: 48, color: 'primary.main' }} />
                   </Box>
                 )}
-              </Box>
-            )}
-          </Box>
-        </CardActionArea>
-        {(showInfoNotification || !item.web_url) && (
-          <Box
-            sx={{
-              position: 'absolute',
-              bottom: 0,
-              left: 0,
-              right: 0,
-              zIndex: 2,
-              display: 'flex',
-              flexDirection: 'column',
-              ...overlayAlertSx,
-            }}
-          >
-            {showInfoNotification && (
-              <Alert
-                severity="info"
-                onClose={() => handleDismissNotification(notification)}
-              >
-                {notification.message}
-              </Alert>
-            )}
-            {!item.web_url && (
-              <Alert severity="warning">No url has been specified.</Alert>
-            )}
-          </Box>
-        )}
+            </Box>
+        </Box>
+                  </CardActionArea>
+
       </Box>
       <CardActions disableSpacing sx={{ color: 'primary.main', flexShrink: 0, mt: 'auto' }}>
         <PlayButton player={player} id={item.id} disabled={!item.web_url} />
@@ -420,6 +342,60 @@ function WatchlistItem({
         </Menu>
       </CardActions>
     </Card>
+  );
+}
+
+function getRecommenders(item) {
+  return Array.isArray(item.recommenders) && item.recommenders.length > 0 && (
+    <Box
+      sx={{
+        position: 'absolute',
+        top: 8,
+        left: 8,
+        zIndex: 1,
+        pointerEvents: 'none',
+        display: 'flex',
+        alignItems: 'center',
+      }}
+      title={item.recommenders.map((p) => p.name).join(', ')}
+      aria-label={`Recommended by ${item.recommenders.map((p) => p.name).join(', ')}`}
+    >
+      {item.recommenders.slice(0, 2).map((person, index) => (
+        <PersonAvatar
+          key={person.id}
+          person={person}
+          size={48}
+          className="sticker"
+          sx={{
+            ml: index === 0 ? 0 : -1.5,
+            transform: 'rotate(random(-45deg, 45deg))',
+            zIndex: 2 - index,
+          }}
+        />
+      ))}
+      {item.recommenders.length > 2 && (
+        <Box
+          sx={{
+            ml: -1.5,
+            zIndex: 0,
+            width: 48,
+            height: 48,
+            borderRadius: '50%',
+            bgcolor: 'primary.main',
+            color: 'primary.contrastText',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.28)',
+            border: '2px solid rgba(255,255,255,0.35)',
+            fontWeight: 700,
+            fontSize: 14,
+          }}
+        >
+          {`+${item.recommenders.length - 2}`}
+        </Box>
+      )}
+    </Box>
   );
 }
 export default WatchlistItem;

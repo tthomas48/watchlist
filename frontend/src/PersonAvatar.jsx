@@ -29,6 +29,7 @@ function PersonAvatar({
     <Box
       title={title || label}
       aria-label={title || label}
+      className="sticker"
       sx={{
         ...badgeSx,
         width: size,

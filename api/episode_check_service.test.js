@@ -74,7 +74,7 @@ describe('episode_check_service', () => {
     };
   }
 
-  it('notifies New season. when the remote max season grew', async () => {
+  it('notifies new season when the remote max season grew', async () => {
     const watchable = await seedWatchable({
       episodes: [{ season: 1, episode: 1 }, { season: 1, episode: 2 }],
     });
@@ -86,7 +86,7 @@ describe('episode_check_service', () => {
     const result = await checkWatchableEpisodes(models, watchable);
 
     expect(result.created).toBe(1);
-    expect(result.notifications).toEqual(['New season.']);
+    expect(result.notifications).toEqual(['new season']);
     const created = await models.Episode.findOne({
       where: { watchable_id: watchable.id, season: 2, episode: 1 },
     });
@@ -96,10 +96,10 @@ describe('episode_check_service', () => {
     });
     expect(notification.list_id).toBe(1);
     expect(notification.watchable_id).toBe(watchable.id);
-    expect(notification.message).toBe('New season.');
+    expect(notification.message).toBe('new season');
   });
 
-  it('notifies New episodes. when the latest season grew', async () => {
+  it('notifies new episodes when the latest season grew', async () => {
     const watchable = await seedWatchable({
       episodes: [{ season: 1, episode: 1 }, { season: 1, episode: 2 }],
     });
@@ -108,7 +108,7 @@ describe('episode_check_service', () => {
     const result = await checkWatchableEpisodes(models, watchable);
 
     expect(result.created).toBe(1);
-    expect(result.notifications).toEqual(['New episodes.']);
+    expect(result.notifications).toEqual(['new episodes']);
     const created = await models.Episode.findOne({
       where: { watchable_id: watchable.id, season: 1, episode: 3 },
     });
@@ -116,7 +116,7 @@ describe('episode_check_service', () => {
     const notification = await models.Notification.findOne({
       where: { watchable_id: watchable.id },
     });
-    expect(notification.message).toBe('New episodes.');
+    expect(notification.message).toBe('new episodes');
   });
 
   it('inserts episodes without notifying when local has none', async () => {

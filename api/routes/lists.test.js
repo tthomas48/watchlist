@@ -258,7 +258,7 @@ describe('list CRUD', () => {
       watchableId: watchable.id, personId: person.id,
     });
     await models.Notification.create({
-      list_id: list.id, watchable_id: watchable.id, message: 'New episodes.',
+      list_id: list.id, watchable_id: watchable.id, message: 'new episodes',
     });
     const expiresAt = new Date(Date.now() + 60_000);
     const session = await models.VoteSession.create({
@@ -448,7 +448,7 @@ describe('POST /lists/:id/check-episodes', () => {
     expect(res.body).toMatchObject({ checked: 1, newNotifications: 1, failures: 0 });
     expect(await models.Episode.count({ where: { watchable_id: show.id } })).toBe(2);
     const notification = await models.Notification.findOne();
-    expect(notification.message).toBe('New episodes.');
+    expect(notification.message).toBe('new episodes');
     expect(notification.list_id).toBe(list.id);
   });
 });
