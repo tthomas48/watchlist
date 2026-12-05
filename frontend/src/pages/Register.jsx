@@ -64,9 +64,11 @@ function Register() {
 
   return (
     <Stack
-      alignItems="center"
-      justifyContent="center"
-      sx={{ minHeight: '100vh', bgcolor: 'background.default', p: 2 }}
+      sx={{ 
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: '100vh', bgcolor: 'background.default', p: 2 
+      }}
     >
       <Paper variant="outlined" sx={{ p: 4, width: '100%', maxWidth: 420 }}>
         <Stack direction="column" alignItems="center" spacing={2}>
