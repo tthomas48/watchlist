@@ -44,10 +44,13 @@ function normalizePosterValue(poster) {
       const url = `https:${s}`;
       return /^https?:\/\//i.test(url) ? url : null;
     }
-    // Trakt CDN paths without scheme (e.g. media.trakt.tv/images/.../file.jpg.webp)
+    // Trakt CDN paths without scheme (e.g. media.trakt.tv/movies/385396/medium/poster.webp).
+    // Keep the .webp suffix: the extensionless path 404s on the CDN (verified
+    // Dec 2026). Stripping used to expose a working .../file.jpg when Trakt's
+    // URLs had a real extension underneath, but the current extensionless
+    // sources serve only the .webp file.
     if (/\.trakt\.tv\//i.test(s) && !/^https?:\/\//i.test(s)) {
-      const hostPath = s.replace(/\.webp$/i, '');
-      return `https://${hostPath}`;
+      return `https://${s}`;
     }
     // Never return non-URL-ish strings; avoid <img src="[object Object]"> etc.
     return /^https?:\/\//i.test(s) ? s : null;

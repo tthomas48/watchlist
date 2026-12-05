@@ -6,11 +6,12 @@ const {
 
 describe('poster_helper', () => {
   describe('normalizePosterValue', () => {
-    it('turns Trakt CDN host path with trailing .webp into https URL', () => {
+    it('prefixes https for Trakt CDN host path with trailing .webp, keeping .webp', () => {
+      // The extensionless path 404s on Trakt's CDN; only .../poster.webp serves.
       const raw =
         'media.trakt.tv/images/movies/001/333/279/posters/medium/d2d3cfc787.jpg.webp';
       expect(normalizePosterValue(raw)).toBe(
-        'https://media.trakt.tv/images/movies/001/333/279/posters/medium/d2d3cfc787.jpg',
+        'https://media.trakt.tv/images/movies/001/333/279/posters/medium/d2d3cfc787.jpg.webp',
       );
     });
 
@@ -36,8 +37,17 @@ describe('poster_helper', () => {
         'media.trakt.tv/images/movies/001/333/279/posters/medium/d2d3cfc787.jpg.webp',
       ];
       expect(normalizePosterValue(raw)).toBe(
-        'https://media.trakt.tv/images/movies/001/333/279/posters/medium/d2d3cfc787.jpg',
+        'https://media.trakt.tv/images/movies/001/333/279/posters/medium/d2d3cfc787.jpg.webp',
       );
+    });
+
+    it('serves the live Trakt CDN shape without stripping .webp (regression)', () => {
+      // Shape returned by /search/trakt/:id?extended=full as of Dec 2026:
+      // https://media.trakt.tv/movies/385396/medium/poster -> 404,
+      // .../poster.webp -> 200 image/webp.
+      expect(
+        normalizePosterValue(['media.trakt.tv/movies/385396/medium/poster.webp']),
+      ).toBe('https://media.trakt.tv/movies/385396/medium/poster.webp');
     });
 
     it('prefers full on poster objects', () => {
@@ -68,14 +78,14 @@ describe('poster_helper', () => {
         },
       };
       expect(posterFromExtendedItem(item)).toBe(
-        'https://media.trakt.tv/images/movies/001/333/279/posters/medium/x.jpg',
+        'https://media.trakt.tv/images/movies/001/333/279/posters/medium/x.jpg.webp',
       );
     });
   });
 
   describe('posterUrlForCandidate', () => {
     const embeddedUrl =
-      'https://media.trakt.tv/images/movies/001/333/279/posters/medium/x.jpg';
+      'https://media.trakt.tv/images/movies/001/333/279/posters/medium/x.jpg.webp';
 
     it('returns embedded list poster without calling getImages or search', async () => {
       const traktClient = {
@@ -134,7 +144,7 @@ describe('poster_helper', () => {
         movie: { ids: { trakt: 1 } },
       };
       await expect(posterUrlForCandidate(traktClient, item)).resolves.toBe(
-        'https://media.trakt.tv/images/movies/000/000/001/posters/medium/y.jpg',
+        'https://media.trakt.tv/images/movies/000/000/001/posters/medium/y.jpg.webp',
       );
       expect(traktClient.searchByTraktId).toHaveBeenCalledWith('movie', 1);
     });

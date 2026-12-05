@@ -117,7 +117,7 @@ See [STREAMING_AVAILABILITY.md](./STREAMING_AVAILABILITY.md).
 - **Rentals** are on-demand: `GET /api/watchables/:id/rentals` (detail auto-fetches). Short TTL MotN cache; informational only.
 - Opening an other/rent link does not change persisted `web_url` unless the user explicitly edits it.
 - **Video Store Mode:** list/vote default is playable-only (`web_url` set). `video_store=true` shows the full shelf (titles without Play URL). Not a MotN/rentals filter — browse framing only.
-- **Posters:** Trakt-backed titles download/cache posters on add (single-item prefetch); `/api/img/...` backfills on demand, and placeholder JPEGs are retried. Local-only titles still use manual Image URL.
+- **Posters:** Trakt-backed titles download/cache posters on add (single-item prefetch); `/api/img/...` backfills on demand, and placeholder JPEGs are retried. Poster URLs keep Trakt's `.webp` suffix — the CDN 404s the extensionless path — and cache files are `.jpg`-keyed but may hold webp bytes, streamed without a Content-Type (browsers sniff; same as manual Image URL uploads). Local-only titles still use manual Image URL.
 
 ---
 

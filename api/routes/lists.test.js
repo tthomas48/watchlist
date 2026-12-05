@@ -4,6 +4,11 @@ jest.mock('../poster_helper', () => ({
   posterUrlForCandidate: jest.fn().mockResolvedValue(null),
 }));
 
+jest.mock('../poster_serve', () => ({
+  ...jest.requireActual('../poster_serve'),
+  downloadPosterToLocal: jest.fn().mockResolvedValue(null),
+}));
+
 const path = require('path');
 const mountListRoutes = require('./lists');
 const Api = require('../api');
@@ -12,6 +17,7 @@ const {
   configureTenantManager,
 } = require('../tenants/manager');
 const posterHelper = require('../poster_helper');
+const posterServe = require('../poster_serve');
 
 // One real domain migration chain per file; allow generous time under load.
 jest.setTimeout(60000);
@@ -173,6 +179,7 @@ beforeEach(async () => {
   traktClient.searchByTraktId.mockReset().mockResolvedValue([TRAKT_MOVIE]);
   traktClient.getSeasons.mockReset().mockResolvedValue([]);
   posterHelper.posterUrlForCandidate.mockReset().mockResolvedValue(null);
+  posterServe.downloadPosterToLocal.mockReset().mockResolvedValue(null);
 });
 
 describe('list CRUD', () => {
@@ -378,6 +385,45 @@ describe('POST /lists/:id/items', () => {
     expect(duplicate.body.message).toBe('Test Movie is already on Movies');
     expect(duplicate.body.watchable.id).toBe(stored.id);
     expect(traktClient.searchByTraktId).toHaveBeenCalledTimes(1);
+  });
+
+  it('prefetches the poster into the account cache when the URL resolves', async () => {
+    const list = await models.List.create({ name: 'Movies' });
+    const posterUrl = 'https://media.trakt.tv/movies/385396/medium/poster.webp';
+    posterHelper.posterUrlForCandidate.mockResolvedValueOnce(posterUrl);
+
+    const res = await call('post', '/lists/:id/items', {
+      params: { id: String(list.id) }, body: { type: 'movie', traktId: 42 },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(posterHelper.posterUrlForCandidate).toHaveBeenCalledWith(
+      traktClient,
+      expect.objectContaining({ type: 'movie' }),
+    );
+    expect(posterServe.downloadPosterToLocal).toHaveBeenCalledTimes(1);
+    const [watchableArg, urlArg, accountIdArg] = posterServe
+      .downloadPosterToLocal.mock.calls[0];
+    expect(watchableArg.id).toBe(res.body.id);
+    expect(watchableArg.media_type).toBe('movie');
+    expect(urlArg).toBe(posterUrl);
+    expect(accountIdArg).toBe(account.id);
+  });
+
+  it('still creates the watchable when the poster prefetch fails', async () => {
+    const list = await models.List.create({ name: 'Movies' });
+    posterHelper.posterUrlForCandidate.mockRejectedValueOnce(
+      new Error('poster download failed'),
+    );
+    posterServe.downloadPosterToLocal.mockRejectedValueOnce(
+      new Error('request failed with status code 404'),
+    );
+
+    const res = await call('post', '/lists/:id/items', {
+      params: { id: String(list.id) }, body: { type: 'movie', traktId: 42 },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.body.title).toBe('Test Movie');
+    expect(await models.Watchable.count({ where: { list_id: list.id } })).toBe(1);
   });
 
   it('rejects invalid bodies, Trakt misses and unknown lists', async () => {
