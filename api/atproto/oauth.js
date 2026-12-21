@@ -134,16 +134,26 @@ async function getClient() {
         if (!row || !row.encrypted_session) return pendingSessions.get(sub);
         try {
           const data = decryptJson(row.encrypted_session);
-          // Normalize DPoP JWK for newer jose key validation.
-          if (data && data.dpopJwk && typeof data.dpopJwk === 'object') {
-            if (data.dpopJwk.use) {
-              delete data.dpopJwk.use;
-              if (!data.dpopJwk.key_ops) data.dpopJwk.key_ops = ['sign'];
+          // Normalize DPoP JWK for newer jose key validation / older stored shapes.
+          if (data && data.dpopJwk) {
+            if (typeof data.dpopJwk === 'string') {
+              try { data.dpopJwk = JSON.parse(data.dpopJwk); } catch { /* ignore */ }
             }
+            if (data.dpopJwk && typeof data.dpopJwk === 'object') {
+              if (data.dpopJwk.use) {
+                delete data.dpopJwk.use;
+                if (!data.dpopJwk.key_ops) data.dpopJwk.key_ops = ['sign'];
+              }
+            }
+          }
+          // Some stores may have nested key material; normalize common shape.
+          if (data && data.dpopKey && !data.dpopJwk && typeof data.dpopKey === 'object') {
+            const jwk = data.dpopKey.privateJwk || data.dpopKey.jwk || data.dpopKey;
+            if (jwk && typeof jwk === 'object') data.dpopJwk = jwk;
           }
           return data;
         } catch (e) {
-          debug(`sessionStore.get decrypt failed for ${sub}: ${e.message}`);
+          debug(`sessionStore.get decrypt/read failed for ${sub}: ${e.message}`);
           return undefined;
         }
       },

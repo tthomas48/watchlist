@@ -6,7 +6,7 @@ const { createRequireAuth } = require('../auth/require_auth');
 const { perAccountLimiter } = require('../rate_limit');
 const { metaDb } = require('../meta_db');
 const atproto = require('../atproto/oauth');
-const { encryptJson } = require('../atproto/crypto');
+const { encryptJson, decryptJson } = require('../atproto/crypto');
 
 function toPublicIdentity(row) {
   if (!row) return null;
@@ -119,10 +119,25 @@ function mountAtprotoRoutes(apiRouter, deps) {
     } catch (e) {
       debug(`ATProto restore failed for ${row.did}: ${e.message}`);
       const cause = e?.cause;
-      sendError(res, new ErrorWithStatus(
-        `ATProto session restore failed: ${e.message}${cause?.message ? ` (${cause.message})` : ''}`,
-        400,
-      ));
+      // Safe diagnostics (field names only, no secret values).
+      let diag;
+      try {
+        const stored = decryptJson(row.encrypted_session);
+        diag = {
+          topLevelKeys: stored && typeof stored === 'object' ? Object.keys(stored) : typeof stored,
+          hasDpopJwk: Boolean(stored?.dpopJwk),
+          dpopJwkType: typeof stored?.dpopJwk,
+          dpopJwkKeys: stored?.dpopJwk && typeof stored.dpopJwk === 'object' ? Object.keys(stored.dpopJwk) : null,
+          hasTokenSet: Boolean(stored?.tokenSet),
+          tokenSetKeys: stored?.tokenSet && typeof stored.tokenSet === 'object' ? Object.keys(stored.tokenSet) : null,
+        };
+      } catch (diagErr) {
+        diag = { diagError: diagErr.message };
+      }
+      res.status(400).json({
+        message: `ATProto session restore failed: ${e.message}${cause?.message ? ` (${cause.message})` : ''}`,
+        diag,
+      });
       return;
     }
     const now = new Date().toISOString();
