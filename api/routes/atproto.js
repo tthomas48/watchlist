@@ -113,7 +113,18 @@ function mountAtprotoRoutes(apiRouter, deps) {
     }
 
     const client = await atproto.getClient();
-    const session = await client.restore(row.did);
+    let session;
+    try {
+      session = await client.restore(row.did);
+    } catch (e) {
+      debug(`ATProto restore failed for ${row.did}: ${e.message}`);
+      const cause = e?.cause;
+      sendError(res, new ErrorWithStatus(
+        `ATProto session restore failed: ${e.message}${cause?.message ? ` (${cause.message})` : ''}`,
+        400,
+      ));
+      return;
+    }
     const now = new Date().toISOString();
     const day = now.slice(0, 10);
 

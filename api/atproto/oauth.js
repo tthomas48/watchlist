@@ -6,6 +6,21 @@ const { encryptJson, decryptJson } = require('./crypto');
 
 let clientPromise;
 const pendingSessions = new Map(); // did -> session (when row not linked yet)
+const locks = new Map();
+
+async function requestLock(name, fn) {
+  const prev = locks.get(name) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  locks.set(name, prev.then(() => current));
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (locks.get(name) === current) locks.delete(name);
+  }
+}
 
 /** @returns {boolean} */
 function atprotoEnabled() {
@@ -135,6 +150,7 @@ async function getClient() {
     return new NodeOAuthClient({
       clientMetadata: clientMetadata(),
       keyset,
+      requestLock,
       stateStore: {
         async set(key, internalState) { stateStore.set(key, internalState); },
         async get(key) { return stateStore.get(key); },
