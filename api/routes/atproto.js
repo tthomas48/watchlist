@@ -95,6 +95,127 @@ function mountAtprotoRoutes(apiRouter, deps) {
     res.json({ ok: true, disconnected: true });
   }));
 
+  // Phase 0.2/Phase A verification: create+delete throwaway Popfeed records using
+  // the stored OAuth session. Safe to run; it cleans up after itself.
+  apiRouter.post('/auth/atproto/smoke-test', requireAuth, limiter, asyncHandler(async (req, res) => {
+    if (!atproto.atprotoEnabled()) {
+      sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));
+      return;
+    }
+    const { AtprotoIdentity } = metaDb().models;
+    const row = await AtprotoIdentity.findOne({
+      where: { account_id: req.account.id },
+      order: [['updatedAt', 'DESC']],
+    });
+    if (!row || row.revoked_at || !row.encrypted_session) {
+      sendError(res, new ErrorWithStatus('No linked ATProto identity', 400));
+      return;
+    }
+
+    const client = await atproto.getClient();
+    const session = await client.restore(row.did);
+    const now = new Date().toISOString();
+    const day = now.slice(0, 10);
+
+    async function xrpc(method, body) {
+      const response = await session.fetchHandler(`/xrpc/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const text = await response.text();
+      let json;
+      try { json = JSON.parse(text); } catch { json = { raw: text }; }
+      if (!response.ok) {
+        const err = new Error(json?.message || json?.error || `XRPC ${method} failed (${response.status})`);
+        err.status = response.status;
+        err.details = json;
+        throw err;
+      }
+      return json;
+    }
+
+    async function del(collection, uri) {
+      const rkey = String(uri).split('/').pop();
+      return xrpc('com.atproto.repo.deleteRecord', { repo: row.did, collection, rkey });
+    }
+
+    const created = {};
+    try {
+      created.list = await xrpc('com.atproto.repo.createRecord', {
+        repo: row.did,
+        collection: 'social.popfeed.feed.list',
+        record: {
+          $type: 'social.popfeed.feed.list',
+          name: 'phase0-scope-test (safe to delete)',
+          listType: 'default',
+          ordered: false,
+          createdAt: now,
+          description: 'Temporary OAuth scope verification test',
+        },
+      });
+      created.listItem = await xrpc('com.atproto.repo.createRecord', {
+        repo: row.did,
+        collection: 'social.popfeed.feed.listItem',
+        record: {
+          $type: 'social.popfeed.feed.listItem',
+          identifiers: { tmdbId: '550', imdbId: 'tt0137523' },
+          creativeWorkType: 'movie',
+          title: 'Fight Club (scope test)',
+          addedAt: now,
+          listUri: created.list.uri,
+          status: '#backlog',
+          listType: 'default',
+        },
+      });
+      created.log = await xrpc('com.atproto.repo.createRecord', {
+        repo: row.did,
+        collection: 'social.popfeed.feed.log',
+        record: {
+          $type: 'social.popfeed.feed.log',
+          creativeWorkType: 'movie',
+          identifiers: { tmdbId: '550', imdbId: 'tt0137523' },
+          title: 'Fight Club (scope test)',
+          experiencedOn: day,
+          createdAt: now,
+          historical: true,
+          rating: 7,
+        },
+      });
+    } finally {
+      // Best-effort cleanup.
+      const deletions = {};
+      const targets = [
+        ['log', 'social.popfeed.feed.log'],
+        ['listItem', 'social.popfeed.feed.listItem'],
+        ['list', 'social.popfeed.feed.list'],
+      ];
+      await targets.reduce(async (prev, [name, collection]) => {
+        await prev;
+        const uri = created[name]?.uri;
+        if (!uri) return;
+        try {
+          await del(collection, uri);
+          deletions[name] = 'deleted';
+        } catch (e) {
+          deletions[name] = `delete failed: ${e.message}`;
+        }
+      }, Promise.resolve());
+      created.deletions = deletions;
+    }
+
+    res.json({
+      ok: true,
+      did: row.did,
+      created: {
+        list: created.list?.uri,
+        listItem: created.listItem?.uri,
+        log: created.log?.uri,
+      },
+      deletions: created.deletions,
+    });
+  }));
+
   // Phase A OAuth start (requires logged-in local account).
   apiRouter.post('/auth/atproto/start', requireAuth, limiter, asyncHandler(async (req, res) => {
     if (!atproto.atprotoEnabled()) {

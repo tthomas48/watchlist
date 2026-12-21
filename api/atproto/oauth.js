@@ -46,6 +46,7 @@ function clientMetadata() {
 async function getKeyset() {
   // Persist a single ES256 private JWK in AppConfig so client metadata/JWKS is
   // stable across restarts. Stored in control-plane DB (sensitive, never export).
+  // eslint-disable-next-line import/no-unresolved -- ESM package, resolved at runtime
   const { JoseKey } = await import('@atproto/jwk-jose');
   const { AppConfig } = metaDb().models;
   let row = await AppConfig.findByPk('atproto.oauth.jwk_es256');
@@ -65,6 +66,19 @@ async function getKeyset() {
     const key = await JoseKey.generate(['ES256'], undefined, 'atproto-key-1');
     jwkValue = JSON.stringify(key.privateJwk);
     await row.update({ value: jwkValue });
+  } else {
+    // Normalize older/stored keys: `use` is deprecated for private JWKs.
+    try {
+      const parsed = JSON.parse(jwkValue);
+      if (parsed && parsed.use) {
+        delete parsed.use;
+        if (!parsed.key_ops) parsed.key_ops = ['sign'];
+        jwkValue = JSON.stringify(parsed);
+        await row.update({ value: jwkValue });
+      }
+    } catch {
+      // fall through to fromImportable which will throw a useful error
+    }
   }
   const key = await JoseKey.fromImportable(jwkValue, 'atproto-key-1');
   return [key];
