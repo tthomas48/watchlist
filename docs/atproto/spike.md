@@ -1,7 +1,7 @@
 # ATProto / Popfeed Phase 0 Spike
 
-Status: draft (execution checklist + verified read-only findings)
-Date: 2026-12-20
+Status: in progress (local dev-env matrix executed; real-PDS/Popfeed UI checks pending)
+Date: 2026-12-20 (updated)
 Owner: Phase 0 / pre-implementation verification for `docs/ATPROTO_IMPLEMENTATION_PLAN.md`
 
 ## Goal
@@ -118,15 +118,66 @@ Fetched via `com.atproto.repo.getRecord` from `did:plc:i6k6scfcdaup4e2va33nkprb`
 
 #### Notable gaps / to confirm
 - `com.atproto.lexicon.schema/social.popfeed.feed.post` record was not found by NSID rkey during this check, but `social.popfeed.feed.post` appears in repo collections; confirm schema location/name during spike.
-- No real `listItem`/`log`/`review`/`comment` samples captured yet from a regular Popfeed user account.
+- Real-account samples captured (2026-12-20, Bluesky-hosted PDS) for lists/listItems/logs/reviews; no `note` or `comment` records present in that account.
+- Movie/TV list-item examples still not captured from this account (captured book list items + movie logs/reviews). Need a real watchlist/currently-watching/watched-show sample.
+
+### Real account record observations (2026-12-20)
+
+Source: read-only `com.atproto.repo.listRecords` from the user's real Popfeed-using account on a Bluesky PDS (did/PDS provided in chat; no tokens; public records). Captured after Trakt import, so this reflects the user's actual live lists.
+
+**Lists (system/user list types observed):**
+
+| name | listType | ordered | itemOrder | notes |
+|---|---|---:|---:|---|
+| Favorites | `default` | false | absent/empty |  |
+| Watched Shows | `watched_tv_shows` | false | absent/empty |  |
+| Currently Watching Shows | `currently_watching_tv_shows` | false | absent/empty |  |
+| Read Books | `read_books` | false | absent/empty | has `tags: []`, `description` |
+| Currently Reading | `currently_reading_books` | false | absent/empty | has `tags: []`, `description` |
+| Want to Read | `to_read_books` | false | absent/empty | has `tags: []`, `description` |
+| Watched Movies | `watched_movies` | (absent) | absent/empty | has `authorDid`, `indexedAt`; no `ordered`/`tags` fields |
+
+Implications:
+- Confirmed `listType` values: `default`, `watched_tv_shows`, `currently_watching_tv_shows`, `watched_movies`, `read_books`, `currently_reading_books`, `to_read_books`.
+- Naming pattern is `<state>_<media>` (plus `default` for generic/favorites). TV uses `tv_shows` segment.
+- Still not observed in this account: movie watchlist, currently-watching movies, want-to-watch movies (names likely follow same pattern but should be confirmed).
+- Some list records include extra fields (`authorDid`, `indexedAt`) and omit optional fields (`ordered`, `tags`) — mappers must tolerate this.
+
+**List items (TV shows observed, 100 fetched):**
+- Types/counts: 82 `tv_show` / `currently_watching_tv_shows`, 17 `tv_show` / `watched_tv_shows`, 1 `tv_show` / `default`.
+- Fields present (common): `identifiers` (`tmdbId`, `imdbId` strings), `creativeWorkType`, `addedAt`, `listUri`, `listType`, `title`.
+- Watched/currently-watching items also had: `watchedEpisodes[]`, `startedAt`, `sourceLogUri`; watched items also had `completedAt`.
+- `watchedEpisodes` shape: `{ "tmdbId": "...", "seasonNumber": 1, "episodeNumber": 1 }` (includes season 0 specials). 99/100 items had episodes; max 126; avg ~8.7.
+- `status` was **not set** on any sampled item (state represented by list membership/listType, not `status` field).
+- No `poster`/`posterUrl`/`backdropUrl` on sampled TV items (likely import/source difference).
+
+**List items (books observed earlier):**
+- Had poster blob + `posterUrl`/`backdropUrl`, `completedAt`, `mainCredit/mainCreditRole`, `genres`, `description`, `releaseDate`, ISBN identifiers. No `status`, no `watchedEpisodes`.
+
+**Logs (TV shows observed, 30 fetched):**
+- All `creativeWorkType=tv_show` (show-level, not episode-level).
+- Minimal fields: `creativeWorkType`, `identifiers` (`tmdbId`,`imdbId`), `experiencedOn` (YYYY-MM-DD), `createdAt`, `title`, `historical` (true), `isRevisit` (false).
+- No rating/poster/reviewUri/genres/mainCredit on these sampled TV logs.
+
+**Logs (movies observed earlier):** richer metadata (rating, genres, mainCredit, poster/backdrop blobs, `reviewUri`), `historical` not set.
+
+**Reviews (book + movie examples observed):**
+- Linked via `log.reviewUri` (movie example confirmed), `rating` 0–10 per schema, `text` can be empty, has `facets/tags/containsSpoilers/isRevisit`, poster blob + URLs.
+- Sampled reviews had no `logUri`.
+
+**Not observed in this account:** `note`, `comment`, movie watchlist/currently-watching list types, TV episode-level logs, `status` set on list items, `itemOrder` populated.
 
 ## Phase 0 execution checklist
 
 ### 0.1 Environment / identities
-- [ ] Local dev-env running (`http://localhost:2581/` status OK).
-- [ ] Throwaway local dev-env user created.
+- [x] Local dev-env running (`http://localhost:2581/` status OK). Used `bluesky-social/atproto` shallow clone in `/tmp/atproto-phase0` (`make run-dev-env`).
+- [x] Throwaway local dev-env user created (local PLC/PDS; DID recorded in scratch only, not committed).
 - [ ] Real Atmosphere account available for read-only inspection (and optional carefully-scoped write test).
 - [ ] Record test DIDs/handles/PDS endpoints in a local scratch note (not committed).
+
+Notes:
+- Dev-env required Node version relaxation for this machine (`v26.13.0` vs `.nvmrc` 24 / `devEngines` expecting 26.15.1+); temp clone patched `devEngines.runtime.onFail` to `warn` for local spike only.
+- Dev-env is ephemeral/in-memory; the first run was killed by a 120s tool timeout and had to be restarted, losing prior in-memory records. Recreated account/records after restart.
 
 ### 0.2 OAuth feasibility (real PDS)
 - [ ] Confirm OAuth works against target real PDS (hosted flow).
@@ -141,39 +192,49 @@ Fetched via `com.atproto.repo.getRecord` from `did:plc:i6k6scfcdaup4e2va33nkprb`
 - [ ] Confirm token/session refresh behavior and storage requirements.
 
 ### 0.3 Write/display smoke test (real account, mutating)
-- [ ] Create throwaway `feed.list` record.
-- [ ] Create throwaway `feed.listItem` record pointing to that list.
-- [ ] Create throwaway `feed.log` record for same work.
-- [ ] Confirm records visible in Popfeed UI (list/library).
-- [ ] Confirm whether Activity entry is emitted (separate from list visibility).
-- [ ] Record URIs/CIDs and cleanup actions.
+- [x] Create throwaway `feed.list` record.
+- [x] Create throwaway `feed.listItem` record pointing to that list.
+- [x] Create throwaway `feed.log` record for same work.
+- [x] Confirm records visible in Popfeed UI (list/library). **Yes** (list + item visible).
+- [x] Confirm whether Activity entry is emitted (separate from list visibility). **Yes** (log appeared in diary/history and Activity entry appeared).
+- [x] Record URIs/CIDs and cleanup actions.
+
+Result (2026-12-20, real Bluesky-hosted account, Popfeed UI):
+- Created (throwaway, `default` list / movie item / historical log):
+  - `at://<did>/social.popfeed.feed.list/3n55qdjiyp62l`
+  - `at://<did>/social.popfeed.feed.listItem/3n55qeepteh27`
+  - `at://<did>/social.popfeed.feed.log/3n55qevfkah2d`
+- Popfeed UI: list visible, item visible, log visible in diary/history, **Activity entry emitted** for the write.
+- Cleanup: completed by user with fixed delete commands; test entries confirmed gone.
 
 ### 0.4 Delete/hide matrix
 
 Run each case and record observed behavior (API + Popfeed UI where applicable).
 
-| Case | Action | API result | Popfeed list/library | Popfeed diary/activity | Notes |
+Local dev-env results below are **repo/API-level only** (local PDS, no Popfeed appview/UI). Popfeed UI columns remain pending.
+
+| Case | Action | API result (local dev-env) | Popfeed list/library | Popfeed diary/activity | Notes |
 |---|---|---|---|---|---|
-| D1 | Delete `listItem` record |  |  |  |  |
-| D2 | Remove item URI from `list.itemOrder` only (item still exists) |  |  |  |  |
-| D3 | Change `listItem.status` (`#backlog` -> `#in_progress` -> `#finished` -> `#abandoned`) |  |  |  |  |
-| D4 | Change `listItem.listUri` in place |  |  |  |  |
-| D5 | Create new list item in target list + delete old item |  |  |  | compare to D4 |
-| D6 | Delete referenced `feed.log` |  |  |  |  |
-| D7 | Delete `feed.review` referenced by `log.reviewUri` (if used) |  |  |  |  |
-| D8 | Delete `feed.comment` (supported subject types only) |  |  |  | comment has no `listItem` subjectType |
-| D9 | Delete list record with items still referencing it |  |  |  |  |
+| D1 | Delete `listItem` record | `deleteRecord` 200; subsequent `getRecord` 400 | pending | pending | No repo-level cascade; record simply gone. |
+| D2 | Remove item URI from `list.itemOrder` only (item still exists) | `putRecord` on list 200 (add URI) then 200 (clear `itemOrder`); item `getRecord` still 200 | pending | pending | Confirms item membership/order metadata is independent from item record existence. |
+| D3 | Change `listItem.status` (`#backlog` -> `#in_progress` -> `#finished` -> `#abandoned`) | Each `putRecord` 200; new CID per change; same URI/rkey | pending | pending | All four status knownValues accepted. |
+| D4 | Change `listItem.listUri` in place | `putRecord` 200 (URI unchanged, CID changed) | pending | pending | PDS allows dangling/rewritten `listUri`; old list `itemOrder` not updated automatically. |
+| D5 | Create new list item in target list + delete old item | create 200, delete 200 | pending | pending | Clean at repo level; compare with D4 in Popfeed UI (likely safer). |
+| D6 | Delete referenced `feed.log` | `deleteRecord` 200; subsequent `getRecord` 400 | pending | pending |  |
+| D7 | Delete `feed.review` referenced by `log.reviewUri` (if used) | review created 200, log referencing `reviewUri` created 200, review deleted 200; log still exists (200) and still contains dangling `reviewUri` | pending | pending | No referential integrity; consumers must tolerate missing review targets. |
+| D8 | Delete `feed.comment` (supported subject types only) | create comment (`subjectType=list`) 200; delete 200; `getRecord` 400 after delete. Also created comment with `subjectType="listItem"`: accepted by local dev-env (200, `validationStatus=unknown`) | pending | pending | **Important:** dev-env acceptance of `subjectType=listItem` is not schema-valid evidence; lexicon enum excludes `listItem`. Real/validating behavior must be confirmed. |
+| D9 | Delete list record with items still referencing it | delete list 200; item still exists (200) with dangling `listUri` pointing to deleted list | pending | pending | No referential integrity enforcement at PDS/repo level. |
 
 ### 0.5 Real record capture (read-only)
 
 Use a real Popfeed-using account (your own) and capture sanitized samples:
 
-- [ ] `social.popfeed.feed.list` (confirm system list types / naming)
-- [ ] `social.popfeed.feed.listItem`
-- [ ] `social.popfeed.feed.log`
-- [ ] `social.popfeed.feed.review`
-- [ ] `social.popfeed.feed.note`
-- [ ] `social.popfeed.feed.comment`
+- [x] `social.popfeed.feed.list` (confirm system list types / naming) — captured (7 lists)
+- [x] `social.popfeed.feed.listItem` — captured (100 TV items; book items seen earlier)
+- [x] `social.popfeed.feed.log` — captured (TV show-level logs + earlier movie logs)
+- [x] `social.popfeed.feed.review` — captured (book/movie review examples)
+- [x] `social.popfeed.feed.note` — checked (none in this account)
+- [x] `social.popfeed.feed.comment` — checked (none in this account)
 
 Questions to answer from samples:
 - What exact `listType` values does Popfeed create/use for Watchlist / Watched / Currently Watching / typed variants?
@@ -249,17 +310,44 @@ curl -s -X POST "$PDS/xrpc/com.atproto.repo.createRecord" \
 
 Use the returned URI/CID for follow-up `putRecord`/`deleteRecord` matrix steps.
 
+## Execution log (2026-12-20, local dev-env)
+
+Environment:
+- `bluesky-social/atproto` shallow clone at `/tmp/atproto-phase0`
+- Local PDS `http://localhost:2583` (PLC `:2582`, status endpoint `:2581`)
+- Throwaway local account created via invite + `com.atproto.server.createAccount` (credentials kept only in `/tmp`, not committed)
+
+Records created (all `validationStatus: "unknown"` on local dev-env):
+- `social.popfeed.feed.list` (name=`phase0-test`, `listType=default`, `ordered=false`)
+- `social.popfeed.feed.listItem` (movie, tmdb/imdb identifiers, `status=#backlog`, `listUri` -> test list, `posterUrl` set)
+- `social.popfeed.feed.log` (movie, tmdb/imdb identifiers, `experiencedOn=2026-12-20`, `historical=true`, `rating=9`)
+
+Matrix outcomes (API-level):
+- Status transitions (`#backlog/#in_progress/#finished/#abandoned`) accepted via `putRecord`.
+- `itemOrder` can be set/cleared without affecting item record existence.
+- `listUri` can be rewritten in place (dangling refs possible; no PDS referential integrity).
+- Deleting list with items referencing it leaves dangling `listUri` item.
+- Deleting log/listItem/comment removes record (`getRecord` -> 400 after delete).
+- Comment with `subjectType=list` accepted; comment with `subjectType=listItem` also accepted by dev-env but this is **not** schema-valid evidence (no Popfeed lexicon validation loaded).
+
 ## Findings / decisions (fill in during execution)
 
-- OAuth scopes accepted:
-- OAuth client metadata/callback URLs chosen:
-- LAN strategy (OAuth localhost vs app-password fallback):
-- System `listType` values observed:
-- Popfeed displays third-party list/listItem/log writes: yes/no/partial
-- Popfeed Activity emitted for third-party writes: yes/no/partial
-- Delete matrix summary:
+- OAuth scopes accepted: pending (real PDS test)
+- OAuth client metadata/callback URLs chosen: pending (proposed in doc; not verified)
+- LAN strategy (OAuth localhost vs app-password fallback): pending
+- System `listType` values observed (partial): `default`, `watched_tv_shows`, `currently_watching_tv_shows`, `watched_movies`, `read_books`, `currently_reading_books`, `to_read_books`. Still unconfirmed: movie watchlist, currently-watching movies, want-to-watch movies, abandoned/maybe equivalents (if any).
+- Popfeed displays third-party list/listItem/log writes: **yes** (real account smoke test 2026-12-20: list, listItem, log all visible in Popfeed UI)
+- Popfeed Activity emitted for third-party writes: **yes** (Activity entry appeared for the smoke-test log/write)
+- Delete matrix summary: repo/API mechanics verified locally; Popfeed UI behavior pending
 - Schema drift / surprises:
-- Go/no-go for Phase A:
+  - Local dev-env PDS accepted unknown Popfeed NSID records with `validationStatus: "unknown"` (no lexicon validation). Real hosted PDS behavior may differ.
+  - `feed.comment` schema excludes `listItem` subjectType (confirmed), but unvalidated PDS accepted it; do not rely on this.
+  - `feed.list.itemOrder` / `listUri` have no repo-level referential integrity.
+  - Dev-env is ephemeral/in-memory; process timeout killed it once and state was lost.
+  - Real account data shows state carried primarily by `listType`/list membership; `status` was absent on sampled TV items (even though schema supports it). Mapping should treat `status` as optional and prefer listType+membership.
+  - TV `listItem` records can include large `watchedEpisodes` arrays (max 126 observed) and `sourceLogUri`/`startedAt`/`completedAt`; movie/book items may have different field sets.
+  - TV logs observed as show-level `historical:true` minimal records (no rating/poster/reviewUri), while movie logs were richer. Import mapping must handle both shapes.
+- Go/no-go for Phase A: **go** for Phase A/B planning with confidence on record shape/display. Remaining blockers before full publish rollout: OAuth scope/flow verification on real PDS (0.2), delete-matrix UI behavior in Popfeed, and movie-watchlist/currently-watching-movies listType confirmation.
 
 ## References
 

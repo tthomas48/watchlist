@@ -1,0 +1,195 @@
+const crypto = require('crypto');
+const debug = require('debug')('watchlist:atproto');
+const { asyncHandler, sendError } = require('../route_helpers');
+const { createRequireAuth } = require('../auth/require_auth');
+const { perAccountLimiter } = require('../rate_limit');
+const { metaDb } = require('../meta_db');
+const atproto = require('../atproto/oauth');
+const { encryptJson } = require('../atproto/crypto');
+
+function toPublicIdentity(row) {
+  if (!row) return null;
+  return {
+    did: row.did,
+    handle: row.handle,
+    pdsUrl: row.pds_url,
+    scopes: row.scopes,
+    claimedAt: row.claimed_at,
+    lastVerifiedAt: row.last_verified_at,
+    revokedAt: row.revoked_at,
+    linked: !row.revoked_at,
+  };
+}
+
+/**
+ * ATProto/Popfeed identity routes (Phase A).
+ *
+ * @param {import('express').Router} apiRouter
+ * @param {{ authProvider: object }} deps
+ */
+function mountAtprotoRoutes(apiRouter, deps) {
+  const { authProvider } = deps;
+  const requireAuth = createRequireAuth(authProvider);
+  const limiter = perAccountLimiter('AUTH_ATPROTO');
+
+  apiRouter.get(
+    '/auth/atproto/client-metadata.json',
+    asyncHandler(async (req, res) => {
+      if (!atproto.atprotoEnabled()) {
+        sendError(res, 404, 'ATProto integration is not enabled');
+        return;
+      }
+      res.json(atproto.clientMetadata());
+    }),
+  );
+
+  apiRouter.get(
+    '/auth/atproto/jwks.json',
+    asyncHandler(async (req, res) => {
+      if (!atproto.atprotoEnabled()) {
+        sendError(res, 404, 'ATProto integration is not enabled');
+        return;
+      }
+      const client = await atproto.getClient();
+      res.json(client.jwks);
+    }),
+  );
+
+  apiRouter.get('/auth/atproto/status', requireAuth, asyncHandler(async (req, res) => {
+    if (!atproto.atprotoEnabled()) {
+      res.json({ enabled: false, linked: false, identity: null });
+      return;
+    }
+    const { AtprotoIdentity } = metaDb().models;
+    const row = await AtprotoIdentity.findOne({
+      where: { account_id: req.account.id },
+      order: [['updatedAt', 'DESC']],
+    });
+    res.json({
+      enabled: true,
+      linked: Boolean(row && !row.revoked_at),
+      identity: toPublicIdentity(row),
+    });
+  }));
+
+  apiRouter.post('/auth/atproto/disconnect', requireAuth, limiter, asyncHandler(async (req, res) => {
+    if (!atproto.atprotoEnabled()) {
+      sendError(res, 404, 'ATProto integration is not enabled');
+      return;
+    }
+    const { AtprotoIdentity } = metaDb().models;
+    const row = await AtprotoIdentity.findOne({
+      where: { account_id: req.account.id },
+      order: [['updatedAt', 'DESC']],
+    });
+    if (!row) {
+      res.json({ ok: true, disconnected: false });
+      return;
+    }
+    await row.update({
+      encrypted_session: null,
+      revoked_at: new Date(),
+    });
+    debug(`Disconnected ATProto identity for account ${req.account.id}`);
+    res.json({ ok: true, disconnected: true });
+  }));
+
+  // Phase A OAuth start (requires logged-in local account).
+  apiRouter.post('/auth/atproto/start', requireAuth, limiter, asyncHandler(async (req, res) => {
+    if (!atproto.atprotoEnabled()) {
+      sendError(res, 404, 'ATProto integration is not enabled');
+      return;
+    }
+    const handle = String(req.body?.handle || '').trim();
+    if (!handle) {
+      sendError(res, 400, 'handle is required');
+      return;
+    }
+    try {
+      const { url } = await atproto.startAuthorization(handle, { accountId: req.account.id });
+      res.json({ authorizationUrl: url });
+    } catch (e) {
+      debug(`ATProto start failed: ${e.message}`);
+      sendError(res, 400, 'Could not start ATProto authorization');
+    }
+  }));
+
+  apiRouter.get('/auth/atproto/callback', asyncHandler(async (req, res) => {
+    if (!atproto.atprotoEnabled()) {
+      sendError(res, 404, 'ATProto integration is not enabled');
+      return;
+    }
+    try {
+      const params = new URLSearchParams(req.url.split('?')[1] || '');
+      const { session, state, did } = await atproto.handleCallback(params);
+      const accountId = Number(state?.accountId);
+      if (!accountId) {
+        sendError(res, 400, 'Invalid ATProto OAuth state');
+        return;
+      }
+
+      const { AtprotoIdentity, AppConfig, Account } = metaDb().models;
+      const account = await Account.findByPk(accountId);
+      if (!account || account.status === 'disabled') {
+        sendError(res, 403, 'Account not available');
+        return;
+      }
+
+      const existingForDid = await AtprotoIdentity.findOne({ where: { did } });
+      if (existingForDid && existingForDid.account_id !== accountId) {
+        sendError(res, 409, 'This DID is already linked to a different account');
+        return;
+      }
+
+      const existingForAccount = await AtprotoIdentity.findOne({
+        where: { account_id: accountId },
+        order: [['updatedAt', 'DESC']],
+      });
+      if (existingForAccount && existingForAccount.did !== did && !existingForAccount.revoked_at) {
+        sendError(res, 409, 'Account already has a linked ATProto identity');
+        return;
+      }
+
+      // One-time claim guard for single-account installs (Phase A plan).
+      const [claim] = await AppConfig.findOrCreate({
+        where: { key: 'atproto.claimed_account_id' },
+        defaults: { value: String(accountId) },
+      });
+      if (String(claim.value) !== String(accountId)) {
+        sendError(res, 409, 'ATProto identity has already been claimed on this install');
+        return;
+      }
+
+      const pending = atproto.consumePendingSession(did);
+      const encryptedSession = encryptJson(pending || session);
+      const profile = typeof session?.did === 'string' ? session.did : did;
+      const row = existingForDid || existingForAccount || await AtprotoIdentity.create({
+        id: crypto.randomUUID(),
+        account_id: accountId,
+        did,
+      });
+      await row.update({
+        account_id: accountId,
+        did,
+        handle: session?.handle || row.handle || null,
+        pds_url: session?.server?.issuer || session?.pdsUrl || row.pds_url || null,
+        encrypted_session: encryptedSession,
+        scopes: atproto.atprotoScope(),
+        claimed_at: row.claimed_at || new Date(),
+        last_verified_at: new Date(),
+        revoked_at: null,
+      });
+
+      debug(`Linked ATProto DID ${did} to account ${accountId} (${profile})`);
+      // Redirect back to app settings; keep it simple for now.
+      res.redirect(`${atproto.appBaseUrl()}/?atproto=linked`);
+    } catch (e) {
+      debug(`ATProto callback failed: ${e.message}`);
+      res.status(400).send('ATProto authorization failed');
+    }
+  }));
+}
+
+module.exports = mountAtprotoRoutes;
+// eslint-disable-next-line no-underscore-dangle
+module.exports._test = { toPublicIdentity };

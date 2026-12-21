@@ -18,6 +18,8 @@
     "sweep:episodes": "node scripts/episode-sweep.js"
   },
   "dependencies": {
+    "@atproto/jwk-jose": "0.1.10",
+    "@atproto/oauth-client-node": "0.6.1",
     "@devicefarmer/adbkit": "^4.0.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",

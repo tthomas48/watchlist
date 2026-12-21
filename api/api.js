@@ -45,6 +45,7 @@ const { perAccountLimiter } = require('./rate_limit');
 const mountRogerEbertRoutes = require('./routes/rogerebert');
 const mountTrailerRoutes = require('./routes/trailer');
 const mountPeopleRoutes = require('./routes/people');
+const mountAtprotoRoutes = require('./routes/atproto');
 const { normalizeTrailerField } = require('./trailer');
 const posterServe = require('./poster_serve');
 
@@ -905,6 +906,9 @@ class Api {
 
     // Phase 6: TV/device activation (code+QR and email magic-link).
     mountDeviceRoutes(apiRouter, { authProvider: this.authProvider });
+
+    // Phase A (ATProto/Popfeed): identity link + sync surfaces.
+    mountAtprotoRoutes(apiRouter, { authProvider: this.authProvider });
 
     return apiRouter;
   }

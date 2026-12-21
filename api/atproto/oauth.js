@@ -1,0 +1,164 @@
+const crypto = require('crypto');
+const debug = require('debug')('watchlist:atproto:oauth');
+const { metaDb } = require('../meta_db');
+const mailer = require('../auth/mailer');
+const { encryptJson, decryptJson } = require('./crypto');
+
+let clientPromise;
+const pendingSessions = new Map(); // did -> session (when row not linked yet)
+
+/** @returns {boolean} */
+function atprotoEnabled() {
+  return String(process.env.ATPROTO_ENABLED || '').trim().toLowerCase() === 'true';
+}
+
+/** @returns {string} */
+function appBaseUrl() {
+  return mailer.appUrl().replace(/\/$/, '');
+}
+
+/**
+ * Scope for Popfeed list/item/log writes. Configurable because granular scope
+ * support varies by PDS (Phase 0.2).
+ */
+function atprotoScope() {
+  return String(process.env.ATPROTO_SCOPE || 'atproto transition:generic').trim();
+}
+
+function clientMetadata() {
+  const base = appBaseUrl();
+  return {
+    client_id: `${base}/api/auth/atproto/client-metadata.json`,
+    client_name: process.env.ATPROTO_CLIENT_NAME || 'Creditsroll',
+    client_uri: base,
+    redirect_uris: [`${base}/api/auth/atproto/callback`],
+    grant_types: ['authorization_code', 'refresh_token'],
+    scope: atprotoScope(),
+    response_types: ['code'],
+    application_type: 'web',
+    token_endpoint_auth_method: 'private_key_jwt',
+    token_endpoint_auth_signing_alg: 'ES256',
+    dpop_bound_access_tokens: true,
+    jwks_uri: `${base}/api/auth/atproto/jwks.json`,
+  };
+}
+
+async function getKeyset() {
+  // Persist a single ES256 private JWK in AppConfig so client metadata/JWKS is
+  // stable across restarts. Stored in control-plane DB (sensitive, never export).
+  const { JoseKey } = await import('@atproto/jwk-jose');
+  const { AppConfig } = metaDb().models;
+  let row = await AppConfig.findByPk('atproto.oauth.jwk_es256');
+  if (!row) {
+    const key = await JoseKey.generate(['ES256'], undefined, 'atproto-key-1');
+    const jwk = JSON.stringify(key.privateJwk);
+    [row] = await AppConfig.findOrCreate({
+      where: { key: 'atproto.oauth.jwk_es256' },
+      defaults: { value: jwk },
+    });
+    if (row.value !== jwk) {
+      // Race: another process created it; use stored value.
+    }
+  }
+  let jwkValue = row.value;
+  if (!jwkValue || jwkValue[0] !== '{') {
+    const key = await JoseKey.generate(['ES256'], undefined, 'atproto-key-1');
+    jwkValue = JSON.stringify(key.privateJwk);
+    await row.update({ value: jwkValue });
+  }
+  const key = await JoseKey.fromImportable(jwkValue, 'atproto-key-1');
+  return [key];
+}
+
+function encodeState(value) {
+  return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
+function decodeState(value) {
+  try {
+    return JSON.parse(Buffer.from(String(value || ''), 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function getClient() {
+  if (clientPromise) return clientPromise;
+  clientPromise = (async () => {
+    // eslint-disable-next-line import/no-unresolved -- ESM package, resolved at runtime
+    const { NodeOAuthClient } = await import('@atproto/oauth-client-node');
+    const keyset = await getKeyset();
+    const stateStore = new Map();
+    const sessionStore = {
+      async set(sub, session) {
+        const { AtprotoIdentity } = metaDb().models;
+        const row = await AtprotoIdentity.findOne({ where: { did: sub } });
+        if (!row) {
+          debug(`sessionStore.set pending for unlinked DID ${sub}`);
+          pendingSessions.set(sub, session);
+          return;
+        }
+        await row.update({ encrypted_session: encryptJson(session), revoked_at: null });
+      },
+      async get(sub) {
+        const { AtprotoIdentity } = metaDb().models;
+        const row = await AtprotoIdentity.findOne({ where: { did: sub } });
+        if (!row || !row.encrypted_session) return pendingSessions.get(sub);
+        try {
+          return decryptJson(row.encrypted_session);
+        } catch (e) {
+          debug(`sessionStore.get decrypt failed for ${sub}: ${e.message}`);
+          return undefined;
+        }
+      },
+      async del(sub) {
+        pendingSessions.delete(sub);
+        const { AtprotoIdentity } = metaDb().models;
+        const row = await AtprotoIdentity.findOne({ where: { did: sub } });
+        if (row) await row.update({ encrypted_session: null, revoked_at: new Date() });
+      },
+    };
+
+    return new NodeOAuthClient({
+      clientMetadata: clientMetadata(),
+      keyset,
+      stateStore: {
+        async set(key, internalState) { stateStore.set(key, internalState); },
+        async get(key) { return stateStore.get(key); },
+        async del(key) { stateStore.delete(key); },
+      },
+      sessionStore,
+    });
+  })();
+  return clientPromise;
+}
+
+async function startAuthorization(handle, { accountId }) {
+  const client = await getClient();
+  const state = encodeState({ accountId, nonce: crypto.randomBytes(8).toString('hex') });
+  const url = await client.authorize(handle, { state });
+  return { url: String(url) };
+}
+
+async function handleCallback(params) {
+  const client = await getClient();
+  const { session, state } = await client.callback(params);
+  const decoded = decodeState(state) || {};
+  return { session, state: decoded, did: session.did };
+}
+
+function consumePendingSession(did) {
+  const session = pendingSessions.get(did);
+  pendingSessions.delete(did);
+  return session;
+}
+
+module.exports = {
+  atprotoEnabled,
+  appBaseUrl,
+  atprotoScope,
+  clientMetadata,
+  getClient,
+  startAuthorization,
+  handleCallback,
+  consumePendingSession,
+};

@@ -18,6 +18,9 @@ module.exports = (sequelize, DataTypes) => {
       if (models.Passkey) {
         Account.hasMany(models.Passkey, { foreignKey: 'account_id', as: 'passkeys' });
       }
+      if (models.AtprotoIdentity) {
+        Account.hasMany(models.AtprotoIdentity, { foreignKey: 'account_id', as: 'atprotoIdentities' });
+      }
     }
   }
   Account.init({
