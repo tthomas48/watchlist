@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const debug = require('debug')('watchlist:atproto');
 const { asyncHandler, sendError } = require('../route_helpers');
+const ErrorWithStatus = require('../../ErrorWithStatus');
 const { createRequireAuth } = require('../auth/require_auth');
 const { perAccountLimiter } = require('../rate_limit');
 const { metaDb } = require('../meta_db');
@@ -36,7 +37,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
     '/auth/atproto/client-metadata.json',
     asyncHandler(async (req, res) => {
       if (!atproto.atprotoEnabled()) {
-        sendError(res, 404, 'ATProto integration is not enabled');
+        sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));
         return;
       }
       res.json(atproto.clientMetadata());
@@ -47,7 +48,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
     '/auth/atproto/jwks.json',
     asyncHandler(async (req, res) => {
       if (!atproto.atprotoEnabled()) {
-        sendError(res, 404, 'ATProto integration is not enabled');
+        sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));
         return;
       }
       const client = await atproto.getClient();
@@ -74,7 +75,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
 
   apiRouter.post('/auth/atproto/disconnect', requireAuth, limiter, asyncHandler(async (req, res) => {
     if (!atproto.atprotoEnabled()) {
-      sendError(res, 404, 'ATProto integration is not enabled');
+      sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));
       return;
     }
     const { AtprotoIdentity } = metaDb().models;
@@ -97,12 +98,12 @@ function mountAtprotoRoutes(apiRouter, deps) {
   // Phase A OAuth start (requires logged-in local account).
   apiRouter.post('/auth/atproto/start', requireAuth, limiter, asyncHandler(async (req, res) => {
     if (!atproto.atprotoEnabled()) {
-      sendError(res, 404, 'ATProto integration is not enabled');
+      sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));
       return;
     }
     const handle = String(req.body?.handle || '').trim();
     if (!handle) {
-      sendError(res, 400, 'handle is required');
+      sendError(res, new ErrorWithStatus('handle is required', 400));
       return;
     }
     try {
@@ -110,13 +111,13 @@ function mountAtprotoRoutes(apiRouter, deps) {
       res.json({ authorizationUrl: url });
     } catch (e) {
       debug(`ATProto start failed: ${e.message}`);
-      sendError(res, 400, 'Could not start ATProto authorization');
+      sendError(res, new ErrorWithStatus('Could not start ATProto authorization', 400));
     }
   }));
 
   apiRouter.get('/auth/atproto/callback', asyncHandler(async (req, res) => {
     if (!atproto.atprotoEnabled()) {
-      sendError(res, 404, 'ATProto integration is not enabled');
+      sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));
       return;
     }
     try {
@@ -124,20 +125,20 @@ function mountAtprotoRoutes(apiRouter, deps) {
       const { session, state, did } = await atproto.handleCallback(params);
       const accountId = Number(state?.accountId);
       if (!accountId) {
-        sendError(res, 400, 'Invalid ATProto OAuth state');
+        sendError(res, new ErrorWithStatus('Invalid ATProto OAuth state', 400));
         return;
       }
 
       const { AtprotoIdentity, AppConfig, Account } = metaDb().models;
       const account = await Account.findByPk(accountId);
       if (!account || account.status === 'disabled') {
-        sendError(res, 403, 'Account not available');
+        sendError(res, new ErrorWithStatus('Account not available', 403));
         return;
       }
 
       const existingForDid = await AtprotoIdentity.findOne({ where: { did } });
       if (existingForDid && existingForDid.account_id !== accountId) {
-        sendError(res, 409, 'This DID is already linked to a different account');
+        sendError(res, new ErrorWithStatus('This DID is already linked to a different account', 409));
         return;
       }
 
@@ -146,7 +147,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
         order: [['updatedAt', 'DESC']],
       });
       if (existingForAccount && existingForAccount.did !== did && !existingForAccount.revoked_at) {
-        sendError(res, 409, 'Account already has a linked ATProto identity');
+        sendError(res, new ErrorWithStatus('Account already has a linked ATProto identity', 409));
         return;
       }
 
@@ -156,7 +157,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
         defaults: { value: String(accountId) },
       });
       if (String(claim.value) !== String(accountId)) {
-        sendError(res, 409, 'ATProto identity has already been claimed on this install');
+        sendError(res, new ErrorWithStatus('ATProto identity has already been claimed on this install', 409));
         return;
       }
 

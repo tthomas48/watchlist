@@ -1,9 +1,12 @@
 name: Create and publish a Docker image
 # Image build uses pnpm via Corepack in the Dockerfile.
 on:
+  push:
+    branches:
+      - tthomas48/popfeed
   release:
     types: [published]
-  workflow_dispatch:  # This allows you to manually trigger the workflow    
+  workflow_dispatch:  # This allows you to manually trigger the workflow
 
 env:
   REGISTRY: ghcr.io
