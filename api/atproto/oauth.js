@@ -133,7 +133,15 @@ async function getClient() {
         const row = await AtprotoIdentity.findOne({ where: { did: sub } });
         if (!row || !row.encrypted_session) return pendingSessions.get(sub);
         try {
-          return decryptJson(row.encrypted_session);
+          const data = decryptJson(row.encrypted_session);
+          // Normalize DPoP JWK for newer jose key validation.
+          if (data && data.dpopJwk && typeof data.dpopJwk === 'object') {
+            if (data.dpopJwk.use) {
+              delete data.dpopJwk.use;
+              if (!data.dpopJwk.key_ops) data.dpopJwk.key_ops = ['sign'];
+            }
+          }
+          return data;
         } catch (e) {
           debug(`sessionStore.get decrypt failed for ${sub}: ${e.message}`);
           return undefined;
