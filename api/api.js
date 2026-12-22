@@ -690,6 +690,19 @@ class Api {
           where: { id: watchable.id },
           include: [recommendersInclude(req.models)],
         });
+
+        if (spaceSync.spacesEnabled()) {
+          const list = await req.models.List.findByPk(watchable.list_id);
+          if (list) {
+            await spaceSync.syncWatchableRecord({
+              accountId: req.account.id,
+              list,
+              watchable: withPeople || watchable,
+              models: req.models,
+            });
+          }
+        }
+
         res.json(watchableToBrowseJson(withPeople));
       } catch (e) {
         if (e.status) {

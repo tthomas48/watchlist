@@ -7,6 +7,7 @@ const moodMapMapper = require('./records/moodMapMapper');
 const listPrefsMapper = require('./records/listPrefsMapper');
 const trackingListMapper = require('./records/trackingListMapper');
 const trackingListItemMapper = require('./records/trackingListItemMapper');
+const trackingLogMapper = require('./records/trackingLogMapper');
 const publicRepo = require('./public_repo');
 const { tid } = require('./tid');
 const {
@@ -780,6 +781,164 @@ async function deletePublicListItemRecord({ session, did, link }) {
   }
 }
 
+async function syncWatchableLogRecord({
+  accountId,
+  list,
+  watchable,
+  models,
+  session: existingSession,
+  space: existingSpace,
+}) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  if (!list?.id || !watchable?.id) throw new Error('list and watchable are required');
+
+  // Minimal S5.3: only emit a log when there is a concrete watched timestamp.
+  if (!watchable.last_played) {
+    return { skipped: true, reason: 'no-last-played' };
+  }
+
+  const session = existingSession || await getSessionForAccount(accountId);
+  const { did } = session;
+  const space = existingSpace || (await openLibrarySpace(session)).space;
+
+  const publicWhere = {
+    location: 'public',
+    collection: trackingLogMapper.PUBLIC_COLLECTION,
+    localTable: 'Watchables',
+    localId: String(watchable.id),
+  };
+  const spaceWhere = {
+    location: 'space',
+    collection: trackingLogMapper.SPACE_COLLECTION,
+    localTable: 'Watchables',
+    localId: String(watchable.id),
+  };
+  const rkey = trackingLogMapper.rkeyForWatchableId(watchable.id);
+
+  let publicResult = null;
+  if (list.share_on_popfeed) {
+    const existingPublic = await findRecordLink(models, publicWhere);
+    const record = trackingLogMapper.toRecord(watchable, {
+      collection: trackingLogMapper.PUBLIC_COLLECTION,
+    });
+    if (existingPublic?.rkey) {
+      const res = await publicRepo.putRecord(session, {
+        repo: did,
+        collection: trackingLogMapper.PUBLIC_COLLECTION,
+        rkey: existingPublic.rkey,
+        record,
+      });
+      publicResult = {
+        uri: res?.uri || existingPublic.uri,
+        cid: res?.cid || null,
+        rkey: existingPublic.rkey,
+      };
+    } else {
+      const newRkey = tid();
+      const res = await publicRepo.createRecord(session, {
+        repo: did,
+        collection: trackingLogMapper.PUBLIC_COLLECTION,
+        rkey: newRkey,
+        record,
+      });
+      publicResult = { uri: res?.uri, cid: res?.cid || null, rkey: newRkey };
+    }
+    await upsertRecordLink(models, {
+      ...publicWhere,
+      authorityDid: did,
+      spaceType: null,
+      rkey: publicResult.rkey,
+      uri: publicResult.uri,
+      cid: publicResult.cid,
+      rev: null,
+      canonical: true,
+      lastPushedAt: new Date(),
+      syncError: null,
+    });
+  } else {
+    const existingPublic = await findRecordLink(models, publicWhere);
+    if (existingPublic) {
+      try {
+        await publicRepo.deleteRecord(session, {
+          repo: did,
+          collection: trackingLogMapper.PUBLIC_COLLECTION,
+          rkey: existingPublic.rkey,
+        });
+      } catch (e) {
+        if (!isNotFoundError(e)) throw e;
+      }
+      await deleteRecordLink(models, publicWhere);
+    }
+  }
+
+  const spaceRecord = trackingLogMapper.toRecord(watchable, {
+    collection: trackingLogMapper.SPACE_COLLECTION,
+  });
+  const res = await putRecord(space, trackingLogMapper.SPACE_COLLECTION, rkey, spaceRecord);
+  const spaceUri = res?.body?.uri || spaceRecordUri(did, trackingLogMapper.SPACE_COLLECTION, rkey);
+  await upsertRecordLink(models, {
+    ...spaceWhere,
+    authorityDid: did,
+    spaceType: SPACE_TYPE,
+    rkey,
+    uri: spaceUri,
+    cid: res?.body?.cid || null,
+    rev: res?.body?.rev || null,
+    canonical: !list.share_on_popfeed,
+    lastPushedAt: new Date(),
+    syncError: null,
+  });
+  return {
+    ok: true,
+    watchableId: watchable.id,
+    public: publicResult,
+    space: { uri: spaceUri, rkey },
+  };
+}
+
+async function deleteWatchableLogRecord({ accountId, watchableId, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  const session = await getSessionForAccount(accountId);
+  const { did } = session;
+  const { space } = await openLibrarySpace(session);
+  const rkey = trackingLogMapper.rkeyForWatchableId(watchableId);
+  const locations = ['public', 'space'];
+  for (let i = 0; i < locations.length; i += 1) {
+    const location = locations[i];
+    const where = {
+      location,
+      collection: location === 'public'
+        ? trackingLogMapper.PUBLIC_COLLECTION
+        : trackingLogMapper.SPACE_COLLECTION,
+      localTable: 'Watchables',
+      localId: String(watchableId),
+    };
+    // eslint-disable-next-line no-await-in-loop
+    const link = await findRecordLink(models, where);
+    if (link) {
+      try {
+        if (location === 'public') {
+          // eslint-disable-next-line no-await-in-loop
+          await publicRepo.deleteRecord(session, {
+            repo: did,
+            collection: trackingLogMapper.PUBLIC_COLLECTION,
+            rkey: link.rkey,
+          });
+        } else if (typeof space.delete === 'function') {
+          // eslint-disable-next-line no-await-in-loop
+          await space.delete(trackingLogMapper.SPACE_COLLECTION, { rkey });
+        }
+      } catch (e) {
+        if (!isNotFoundError(e)) throw e;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await deleteRecordLink(models, where);
+    }
+  }
+  return { ok: true, watchableId };
+}
+
 async function syncWatchableRecord({
   accountId, list, watchable, models, session: existingSession, space: existingSpace,
 }) {
@@ -866,11 +1025,21 @@ async function syncWatchableRecord({
     syncError: null,
   });
 
+  let logResult = null;
+  try {
+    logResult = await syncWatchableLogRecord({
+      accountId, list, watchable, models, session, space,
+    });
+  } catch (e) {
+    debug(`watchable log sync failed ${watchable.id}: ${e.message}`);
+  }
+
   return {
     ok: true,
     watchableId: watchable.id,
     public: publicResult,
     space: { uri: spaceUri, rkey: spaceRkey },
+    log: logResult,
   };
 }
 
@@ -910,6 +1079,11 @@ async function deleteWatchableRecord({ accountId, watchableId, models }) {
     if (!isNotFoundError(e)) throw e;
   }
   await deleteRecordLink(models, spaceWhere);
+  try {
+    await deleteWatchableLogRecord({ accountId, watchableId, models });
+  } catch (e) {
+    debug(`watchable log delete failed ${watchableId}: ${e.message}`);
+  }
   return { ok: true, watchableId };
 }
 
@@ -987,4 +1161,6 @@ module.exports = {
   deleteWatchableRecord,
   syncListItems,
   deleteListRecord,
+  syncWatchableLogRecord,
+  deleteWatchableLogRecord,
 };
