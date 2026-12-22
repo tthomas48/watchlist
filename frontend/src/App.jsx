@@ -88,18 +88,13 @@ function useAuthBootstrap() {
     retry: false,
     staleTime: 60 * 1000,
   });
-  const setupRequired = Boolean(statusQuery.data?.setupRequired);
   const meQuery = useQuery({
     queryKey: ['auth-me'],
     queryFn: async () => Api.getMe(),
-    enabled: statusQuery.isFetched && !setupRequired,
+    enabled: statusQuery.isFetched,
     retry: false,
     staleTime: 60 * 1000,
   });
-
-  if (setupRequired) {
-    return { loading: false, redirect: '/setup' };
-  }
   if (!statusQuery.isFetched || meQuery.isPending) {
     return { loading: true, redirect: null };
   }
