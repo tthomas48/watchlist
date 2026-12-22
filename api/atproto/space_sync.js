@@ -3,6 +3,8 @@ const { metaDb } = require('../meta_db');
 const atproto = require('./oauth');
 const settingsMapper = require('./records/settingsMapper');
 const streamingPrefsMapper = require('./records/streamingPrefsMapper');
+const moodMapMapper = require('./records/moodMapMapper');
+const listPrefsMapper = require('./records/listPrefsMapper');
 const {
   openLibrarySpace,
   SPACE_TYPE,
@@ -353,6 +355,203 @@ async function ensureStreamingPrefsProjection({ accountId, models }) {
   });
 }
 
+async function syncMoodMap({
+  accountId, moods, mappings, models,
+}) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  const record = moodMapMapper.toRecord({ moods, mappings });
+  return withLibrarySpace(accountId, async ({ space, authorityDid }) => {
+    const res = await putRecord(space, moodMapMapper.COLLECTION, moodMapMapper.RKEY, record);
+    const uri = res?.body?.uri || spaceRecordUri(
+      authorityDid,
+      moodMapMapper.COLLECTION,
+      moodMapMapper.RKEY,
+    );
+    await upsertRecordLink(models, {
+      location: 'space',
+      authorityDid,
+      spaceType: SPACE_TYPE,
+      collection: moodMapMapper.COLLECTION,
+      rkey: moodMapMapper.RKEY,
+      uri,
+      cid: res?.body?.cid || null,
+      rev: res?.body?.rev || null,
+      localTable: 'Moods',
+      localId: null,
+      canonical: false,
+      lastPushedAt: new Date(),
+      syncError: null,
+    });
+    debug(`synced moodMap to ${spaceRef(authorityDid)}`);
+    return {
+      ok: true,
+      collection: moodMapMapper.COLLECTION,
+      rkey: moodMapMapper.RKEY,
+      uri,
+    };
+  });
+}
+
+async function ensureMoodMapProjection({ accountId, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  // Lazy require to avoid import cycle.
+  // eslint-disable-next-line global-require
+  const { getMoodsPayload, replaceMoodsAndMappings } = require('../moods_service');
+  return withLibrarySpace(accountId, async ({ space, authorityDid }) => {
+    const record = await getRecord(space, moodMapMapper.COLLECTION, moodMapMapper.RKEY);
+    if (record) {
+      const mapped = moodMapMapper.fromRecord(record);
+      if (mapped) {
+        await replaceMoodsAndMappings(models, mapped);
+      }
+      await upsertRecordLink(models, {
+        location: 'space',
+        authorityDid,
+        spaceType: SPACE_TYPE,
+        collection: moodMapMapper.COLLECTION,
+        rkey: moodMapMapper.RKEY,
+        uri: spaceRecordUri(
+          authorityDid,
+          moodMapMapper.COLLECTION,
+          moodMapMapper.RKEY,
+        ),
+        localTable: 'Moods',
+        localId: null,
+        canonical: false,
+        lastPulledAt: new Date(),
+        syncError: null,
+      });
+      const payload = await getMoodsPayload(models);
+      return { ok: true, source: 'space', payload };
+    }
+
+    const payload = await getMoodsPayload(models);
+    const out = moodMapMapper.toRecord(payload);
+    const res = await putRecord(space, moodMapMapper.COLLECTION, moodMapMapper.RKEY, out);
+    await upsertRecordLink(models, {
+      location: 'space',
+      authorityDid,
+      spaceType: SPACE_TYPE,
+      collection: moodMapMapper.COLLECTION,
+      rkey: moodMapMapper.RKEY,
+      uri: res?.body?.uri || spaceRecordUri(
+        authorityDid,
+        moodMapMapper.COLLECTION,
+        moodMapMapper.RKEY,
+      ),
+      cid: res?.body?.cid || null,
+      rev: res?.body?.rev || null,
+      localTable: 'Moods',
+      localId: null,
+      canonical: false,
+      lastPushedAt: new Date(),
+      syncError: null,
+    });
+    debug(`seeded moodMap to ${spaceRef(authorityDid)}`);
+    return { ok: true, source: 'seeded', payload };
+  });
+}
+
+async function syncListPrefs({ accountId, list, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  if (!list?.id) throw new Error('list is required for space sync');
+  const input = {
+    localListId: list.id,
+    shareOnPopfeed: list.share_on_popfeed,
+    publicListUri: list.public_list_uri,
+    position: list.position,
+  };
+  const record = listPrefsMapper.toRecord(input);
+  const rkey = listPrefsMapper.rkeyForLocalListId(list.id);
+  return withLibrarySpace(accountId, async ({ space, authorityDid }) => {
+    const res = await putRecord(space, listPrefsMapper.COLLECTION, rkey, record);
+    const uri = res?.body?.uri || spaceRecordUri(authorityDid, listPrefsMapper.COLLECTION, rkey);
+    await upsertRecordLink(models, {
+      location: 'space',
+      authorityDid,
+      spaceType: SPACE_TYPE,
+      collection: listPrefsMapper.COLLECTION,
+      rkey,
+      uri,
+      cid: res?.body?.cid || null,
+      rev: res?.body?.rev || null,
+      localTable: 'Lists',
+      localId: list.id,
+      canonical: false,
+      lastPushedAt: new Date(),
+      syncError: null,
+    });
+    debug(`synced listPrefs ${list.id} to ${spaceRef(authorityDid)}`);
+    return {
+      ok: true, collection: listPrefsMapper.COLLECTION, rkey, uri,
+    };
+  });
+}
+
+async function ensureListPrefsProjection({ accountId, list, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  if (!list?.id) throw new Error('list is required for space sync');
+  const rkey = listPrefsMapper.rkeyForLocalListId(list.id);
+  return withLibrarySpace(accountId, async ({ space, authorityDid }) => {
+    const record = await getRecord(space, listPrefsMapper.COLLECTION, rkey);
+    if (record) {
+      const mapped = listPrefsMapper.fromRecord(record);
+      if (mapped) {
+        list.share_on_popfeed = Boolean(mapped.shareOnPopfeed);
+        list.public_list_uri = mapped.publicListUri || null;
+        if (Number.isFinite(Number(mapped.position))) {
+          list.position = Number(mapped.position);
+        }
+        await list.save();
+      }
+      await upsertRecordLink(models, {
+        location: 'space',
+        authorityDid,
+        spaceType: SPACE_TYPE,
+        collection: listPrefsMapper.COLLECTION,
+        rkey,
+        uri: spaceRecordUri(authorityDid, listPrefsMapper.COLLECTION, rkey),
+        localTable: 'Lists',
+        localId: list.id,
+        canonical: false,
+        lastPulledAt: new Date(),
+        syncError: null,
+      });
+      return { ok: true, source: 'space', list };
+    }
+
+    const input = {
+      localListId: list.id,
+      shareOnPopfeed: list.share_on_popfeed,
+      publicListUri: list.public_list_uri,
+      position: list.position,
+    };
+    const out = listPrefsMapper.toRecord(input);
+    const res = await putRecord(space, listPrefsMapper.COLLECTION, rkey, out);
+    await upsertRecordLink(models, {
+      location: 'space',
+      authorityDid,
+      spaceType: SPACE_TYPE,
+      collection: listPrefsMapper.COLLECTION,
+      rkey,
+      uri: res?.body?.uri || spaceRecordUri(authorityDid, listPrefsMapper.COLLECTION, rkey),
+      cid: res?.body?.cid || null,
+      rev: res?.body?.rev || null,
+      localTable: 'Lists',
+      localId: list.id,
+      canonical: false,
+      lastPushedAt: new Date(),
+      syncError: null,
+    });
+    debug(`seeded listPrefs ${list.id} to ${spaceRef(authorityDid)}`);
+    return { ok: true, source: 'seeded', list };
+  });
+}
+
 module.exports = {
   SPACE_TYPE,
   SPACE_SKEY,
@@ -364,4 +563,8 @@ module.exports = {
   readStreamingPrefs,
   ensureSettingsProjection,
   ensureStreamingPrefsProjection,
+  syncMoodMap,
+  ensureMoodMapProjection,
+  syncListPrefs,
+  ensureListPrefsProjection,
 };

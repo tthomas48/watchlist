@@ -469,6 +469,16 @@ class Api {
 
     apiRouter.get('/moods', this.authProvider.requireLogin, async (req, res) => {
       try {
+        if (spaceSync.spacesEnabled()) {
+          const synced = await spaceSync.ensureMoodMapProjection({
+            accountId: req.account.id,
+            models: req.models,
+          });
+          if (synced?.payload) {
+            res.json(synced.payload);
+            return;
+          }
+        }
         res.json(await getMoodsPayload(req.models));
       } catch (e) {
         this.handleError(res, e);
@@ -477,7 +487,16 @@ class Api {
 
     apiRouter.put('/moods', this.authProvider.requireLogin, async (req, res) => {
       try {
-        res.json(await replaceMoodsAndMappings(req.models, req.body));
+        const payload = await replaceMoodsAndMappings(req.models, req.body);
+        if (spaceSync.spacesEnabled()) {
+          await spaceSync.syncMoodMap({
+            accountId: req.account.id,
+            moods: payload.moods,
+            mappings: payload.mappings,
+            models: req.models,
+          });
+        }
+        res.json(payload);
       } catch (e) {
         if (e.status) {
           res.status(e.status).json({ message: e.message });

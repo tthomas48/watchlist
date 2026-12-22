@@ -50,8 +50,18 @@ async function main() {
   const { models } = await tenantManager.forAccount(accountId);
   const settings = await spaceSync.ensureSettingsProjection({ accountId, models });
   const streaming = await spaceSync.ensureStreamingPrefsProjection({ accountId, models });
+  const moodMap = await spaceSync.ensureMoodMapProjection({ accountId, models });
 
-  console.log(JSON.stringify({ accountId, settings, streaming }, null, 2));
+  const lists = await models.List.findAll({ order: [['id', 'ASC']] });
+  const listPrefs = [];
+  for (const list of lists) {
+    // eslint-disable-next-line no-await-in-loop
+    listPrefs.push(await spaceSync.ensureListPrefsProjection({ accountId, list, models }));
+  }
+
+  console.log(JSON.stringify({
+    accountId, settings, streaming, moodMap, listPrefs,
+  }, null, 2));
   await tenantManager.closeAll();
 }
 

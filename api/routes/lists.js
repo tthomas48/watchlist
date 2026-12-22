@@ -23,6 +23,7 @@ const {
   checkListEpisodes,
 } = require('../episode_check_service');
 const { perAccountLimiter } = require('../rate_limit');
+const spaceSync = require('../atproto/space_sync');
 
 // Vote sessions on a deleted list are cancelled (never destroyed: history
 // stays intact), matching cancelSession semantics.
@@ -99,7 +100,11 @@ function mountListRoutes(apiRouter, deps) {
       name,
       description,
       position: (maxPosition || 0) + 1,
+      share_on_popfeed: Boolean(req.body?.shareOnPopfeed),
     });
+    if (spaceSync.spacesEnabled()) {
+      await spaceSync.syncListPrefs({ accountId: req.account.id, list, models: req.models });
+    }
     res.status(201).json(list);
   }));
 
@@ -126,7 +131,18 @@ function mountListRoutes(apiRouter, deps) {
       }
       updates.position = Math.trunc(position);
     }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'shareOnPopfeed')) {
+      updates.share_on_popfeed = Boolean(req.body.shareOnPopfeed);
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'publicListUri')) {
+      updates.public_list_uri = req.body.publicListUri
+        ? String(req.body.publicListUri)
+        : null;
+    }
     const saved = await list.update(updates);
+    if (spaceSync.spacesEnabled()) {
+      await spaceSync.syncListPrefs({ accountId: req.account.id, list: saved, models: req.models });
+    }
     res.json(saved);
   }));
 
