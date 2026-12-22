@@ -634,6 +634,31 @@ class Api {
     return json;
   }
 
+  static async getAtprotoStatus() {
+    const res = await fetch('/api/auth/atproto/status', {
+      withCredentials: true,
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not load ATProto status');
+    }
+    return json;
+  }
+
+  static async startAtproto({ handle, returnTo }) {
+    const res = await fetch('/api/auth/atproto/start', {
+      method: 'POST',
+      withCredentials: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle, returnTo }),
+    });
+    const json = await Api.parseJson(res);
+    if (!res.ok) {
+      throw new Error(json?.message || 'could not start ATProto sign-in');
+    }
+    return json;
+  }
+
   static async changeAccountEmail({ email }) {
     const res = await fetch('/api/auth/account/email', {
       method: 'POST',

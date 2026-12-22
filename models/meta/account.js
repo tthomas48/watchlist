@@ -24,11 +24,10 @@ module.exports = (sequelize, DataTypes) => {
     }
   }
   Account.init({
-    // Email is the only identity (phase 3): the transitional Trakt fields
-    // are gone, and there are no passwords anywhere in this system.
+    // Primary login is Atmosphere DID (Phase A+). Email is optional legacy metadata.
     email: {
       type: DataTypes.STRING,
-      allowNull: false,
+      allowNull: true,
     },
     display_name: DataTypes.STRING,
     email_verified_at: DataTypes.DATE,

@@ -1,5 +1,5 @@
-import { useContext, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useContext, useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   useQuery,
   useQueryClient,
@@ -81,15 +81,22 @@ function AccountSettings({ onClose, embedded }) {
     queryKey: ['passkeys'],
     queryFn: async () => Api.getPasskeys(),
   });
+  const atprotoQuery = useQuery({
+    queryKey: ['atproto-status'],
+    queryFn: async () => Api.getAtprotoStatus(),
+  });
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
   const [createdToken, setCreatedToken] = useState(null);
   const [copyState, setCopyState] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [passkeyPending, setPasskeyPending] = useState(false);
+  const [atprotoPending, setAtprotoPending] = useState(false);
 
   const emailForm = useForm({ defaultValues: { email: '' } });
   const tokenForm = useForm({ defaultValues: { label: '' } });
+  const atprotoForm = useForm({ defaultValues: { handle: '' } });
 
   const sendMessage = (message, severity) => {
     messageContext.sendMessage({ message, severity, open: true });
@@ -107,6 +114,41 @@ function AccountSettings({ onClose, embedded }) {
       sendMessage(e.message, 'error');
     }
   };
+
+  useEffect(() => {
+    const atproto = searchParams.get('atproto');
+    if (!atproto) return;
+    if (atproto === 'linked') {
+      sendMessage('Atmosphere account linked.', 'success');
+    } else if (atproto === 'confirm') {
+      sendMessage('Atmosphere sign-in authorized. Confirm the link below.', 'info');
+    } else if (atproto === 'error') {
+      sendMessage('Atmosphere sign-in failed.', 'error');
+    }
+    queryClient.invalidateQueries({ queryKey: ['atproto-status'] });
+    const next = new URLSearchParams(searchParams);
+    next.delete('atproto');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, queryClient]);
+
+  const connectAtproto = async ({ handle }) => {
+    try {
+      setAtprotoPending(true);
+      const res = await Api.startAtproto({ handle });
+      if (res?.authorizationUrl) {
+        window.location.assign(res.authorizationUrl);
+        return;
+      }
+      sendMessage('Could not start Atmosphere sign-in.', 'error');
+    } catch (e) {
+      sendMessage(e.message, 'error');
+    } finally {
+      setAtprotoPending(false);
+    }
+  };
+
+  const confirmAtproto = async () => {};
+  const disconnectAtproto = async () => {};
 
   const createTokenMutation = useMutation({
     mutationFn: async ({ label }) => Api.createToken({ label }),
@@ -244,6 +286,7 @@ function AccountSettings({ onClose, embedded }) {
   const account = accountQuery.data;
   const tokens = Array.isArray(tokensQuery.data) ? tokensQuery.data : [];
   const passkeys = Array.isArray(passkeysQuery.data) ? passkeysQuery.data : [];
+  const atprotoStatus = atprotoQuery.data || { enabled: false, linked: false, identity: null, pendingClaim: null };
 
   return (
     <Paper
@@ -362,6 +405,57 @@ function AccountSettings({ onClose, embedded }) {
                 </ListItem>
               ))}
             </List>
+          )}
+        </Box>
+        <Divider />
+        <Box>
+          <Typography variant="subtitle1">Atmosphere (Bluesky / Popfeed)</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+            Your account signs in with Atmosphere. You can refresh/reconnect your Atmosphere identity here.
+          </Typography>
+          {atprotoQuery.isLoading && (
+            <Typography variant="body2" color="text.secondary">Loading…</Typography>
+          )}
+          {atprotoQuery.isError && (
+            <Alert severity="error" sx={{ mb: 1 }}>
+              {atprotoQuery.error?.message || 'Could not load Atmosphere status'}
+            </Alert>
+          )}
+          {!atprotoQuery.isLoading && !atprotoStatus.enabled && (
+            <Typography variant="body2" color="text.secondary">
+              Atmosphere sign-in is not enabled on this server.
+            </Typography>
+          )}
+          {atprotoStatus.enabled && (
+            <Stack spacing={1.5}>
+              {atprotoStatus.linked && atprotoStatus.identity && (
+                <Alert severity="success">
+                  Signed in as <strong>{atprotoStatus.identity.handle || atprotoStatus.identity.did}</strong>
+                  {atprotoStatus.identity.handle ? ` (${atprotoStatus.identity.did})` : ''}
+                </Alert>
+              )}
+              {!atprotoStatus.linked && (
+                <Alert severity="warning">
+                  No Atmosphere identity is linked to this account.
+                </Alert>
+              )}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }}>
+                <TextField
+                  {...atprotoForm.register('handle')}
+                  label="Atmosphere handle"
+                  placeholder="you.bsky.social"
+                  size="small"
+                  sx={{ minWidth: 260 }}
+                />
+                <Button
+                  variant="outlined"
+                  disabled={atprotoPending}
+                  onClick={atprotoForm.handleSubmit(connectAtproto)}
+                >
+                  {atprotoPending ? 'Connecting…' : (atprotoStatus.linked ? 'Reconnect' : 'Connect')}
+                </Button>
+              </Stack>
+            </Stack>
           )}
         </Box>
         <Divider />

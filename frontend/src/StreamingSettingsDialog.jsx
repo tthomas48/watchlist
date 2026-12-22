@@ -1,6 +1,7 @@
 import {
-  createContext, useContext, useState, useMemo, useCallback,
+  createContext, useContext, useState, useMemo, useCallback, useEffect,
 } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Dialog, DialogTitle, DialogContent, Tab, Tabs, Box, MenuItem, Button,
 } from '@mui/material';
@@ -36,6 +37,7 @@ export function useStreamingSettingsDialog() {
 export function StreamingSettingsProvider({ children }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState(0);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const openDialog = useCallback((initialTab = 0) => {
     setTab(initialTab);
@@ -45,6 +47,14 @@ export function StreamingSettingsProvider({ children }) {
   const closeDialog = useCallback(() => {
     setOpen(false);
   }, []);
+
+  useEffect(() => {
+    const atproto = searchParams.get('atproto');
+    if (!atproto) return;
+    if (atproto === 'confirm' || atproto === 'linked' || atproto === 'error') {
+      openDialog(4);
+    }
+  }, [searchParams, openDialog]);
 
   const value = useMemo(
     () => ({ openDialog, closeDialog, open, tab, setTab }),

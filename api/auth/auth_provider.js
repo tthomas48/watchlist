@@ -286,69 +286,11 @@ class AuthProvider {
     // First-run: only valid while no account exists. Creates the admin
     // account and emails its first login link.
     apiRouter.post('/auth/setup', ipLimiter, asyncHandler(async (req, res) => {
-      const count = await models.Account.count();
-      if (count > 0) {
-        res.status(403).json({ message: 'setup already completed' });
-        return;
-      }
-      if (firstRunInFlight) {
-        res.status(503).json({ message: 'first-run setup is already in progress' });
-        return;
-      }
-      const email = normalizeEmail(req.body?.email);
-      if (!email) {
-        res.status(400).json({ message: 'a valid email is required' });
-        return;
-      }
-      let account;
-      firstRunInFlight = true;
-      try {
-        account = await models.Account.create({
-          email,
-          display_name: normalizeDisplayName(req.body?.displayName),
-          role: 'admin',
-        });
-      } catch (e) {
-        // Concurrent setup raced us; only one admin can exist.
-        if (e?.name === 'SequelizeUniqueConstraintError') {
-          res.status(403).json({ message: 'setup already completed' });
-          return;
-        }
-        throw e;
-      } finally {
-        firstRunInFlight = false;
-      }
-      await issueLink(account, 'login');
-      res.status(201).json({ email });
+      res.status(410).json({ message: 'Setup via email is disabled. Use Atmosphere sign-in.' });
     }));
 
     apiRouter.post('/auth/register', ipLimiter, asyncHandler(async (req, res) => {
-      const email = normalizeEmail(req.body?.email);
-      if (!email) {
-        res.status(400).json({ message: 'a valid email is required' });
-        return;
-      }
-      const existing = await models.Account.findOne({ where: { email } });
-      if (!existing) {
-        let account;
-        try {
-          account = await models.Account.create({
-            email,
-            display_name: normalizeDisplayName(req.body?.displayName),
-          });
-        } catch (e) {
-          // Concurrent duplicate registration — same response as a plain
-          // duplicate (no enumeration).
-          if (e?.name === 'SequelizeUniqueConstraintError') {
-            res.status(201).json({ email });
-            return;
-          }
-          throw e;
-        }
-        await issueLink(account, 'login');
-      }
-      // Identical response either way (no account enumeration).
-      res.status(201).json({ email });
+      res.status(410).json({ message: 'Email registration is disabled. Use Atmosphere sign-in.' });
     }));
 
     // Always 202; existing accounts receive a single-use login link.
@@ -357,14 +299,7 @@ class AuthProvider {
       ipLimiter,
       linkEmailLimiter,
       asyncHandler(async (req, res) => {
-        const email = normalizeEmail(req.body?.email);
-        if (email) {
-          const account = await models.Account.findOne({ where: { email } });
-          if (account && account.status === 'active') {
-            await issueLink(account, 'login', null, { returnTo: req.body?.returnTo });
-          }
-        }
-        res.status(202).json({ ok: true });
+        res.status(410).json({ message: 'Email sign-in links are disabled. Use Atmosphere sign-in.' });
       }),
     );
 
@@ -377,110 +312,7 @@ class AuthProvider {
     // timing-constant (crypto.timingSafeEqual has no call site by
     // design).
     apiRouter.get('/auth/link', ipLimiter, asyncHandler(async (req, res) => {
-      await sweepExpiredEmailTokens();
-      const token = String(req.query.token || '');
-      const row = token
-        ? await models.EmailToken.findOne({ where: { token_hash: sha256Hex(token) } })
-        : null;
-      if (!row || row.used_at || new Date(row.expires_at) < new Date()) {
-        res.redirect('/login?link=invalid');
-        return;
-      }
-
-      // Conditional update: concurrent redemptions of the same token cannot
-      // both win (single-use enforcement is atomic).
-      const [claimed] = await models.EmailToken.update(
-        { used_at: new Date() },
-        { where: { id: row.id, used_at: null } },
-      );
-      if (!claimed) {
-        res.redirect('/login?link=invalid');
-        return;
-      }
-
-      let account = row.account_id
-        ? await models.Account.findByPk(row.account_id)
-        : null;
-
-      if (row.type === 'device') {
-        // Phase 6 flow B: account may not exist yet — create on click.
-        const email = normalizeEmail(row.payload);
-        if (!email) {
-          res.redirect('/login?link=invalid');
-          return;
-        }
-        if (!account) {
-          account = await models.Account.findOne({ where: { email } });
-        }
-        if (!account) {
-          try {
-            account = await models.Account.create({
-              email,
-              email_verified_at: new Date(),
-              role: 'user',
-            });
-          } catch (e) {
-            if (e?.name === 'SequelizeUniqueConstraintError') {
-              account = await models.Account.findOne({ where: { email } });
-            } else {
-              throw e;
-            }
-          }
-        }
-        if (!account || account.status === 'disabled') {
-          res.redirect('/login?link=invalid');
-          return;
-        }
-        if (!account.email_verified_at) {
-          await account.update({ email_verified_at: new Date() });
-        }
-        await row.update({ account_id: account.id });
-        // Lazy require avoids a circular import with the device routes.
-        // eslint-disable-next-line global-require
-        const { attachAccountFromDeviceLink } = require('../device_login');
-        await attachAccountFromDeviceLink(row, account);
-      } else {
-        if (!account || account.status === 'disabled') {
-          res.redirect('/login?link=invalid');
-          return;
-        }
-        if (row.type === 'email_change' && row.payload) {
-          const previousEmail = account.email;
-          await account.update({
-            email: String(row.payload).toLowerCase(),
-            email_verified_at: new Date(),
-          });
-          // Notice to the address being replaced (phase 4 §3 / overview
-          // decision 4): email is the recovery root, so a hijacked change
-          // must not silently take it over. Fire-and-forget; the mailer
-          // skips it when SMTP is unset (local console installs).
-          mailer.sendEmailChangeNoticeEmail(previousEmail).catch((e) => {
-            debug(`email-change notice failed for account ${account.id}: ${e.message}`);
-          });
-        } else if (!account.email_verified_at) {
-          await account.update({ email_verified_at: new Date() });
-        }
-      }
-
-      // New-sign-in notification on every link redemption (phase 4 §3):
-      // the cheapest early warning that a mailbox has been compromised.
-      // Fire-and-forget; the mailer skips it when SMTP is unset.
-      mailer.sendLoginNotificationEmail(account).catch((e) => {
-        debug(`login notification failed for account ${account.id}: ${e.message}`);
-      });
-
-      await regenerateSession(req);
-      req.session.accountId = account.id;
-      // Soft nudge (phase 7): after a link login, ask the user to add a
-      // passkey until one exists. Cleared once passkeyCount > 0 or dismissed.
-      req.session.promptPasskey = true;
-
-      // Prefer `next` (phase 6 device links); fall back to `returnTo`
-      // (phase 1 login links). Both must pass isSafeReturnTo.
-      const destCandidate = req.query.next || req.query.returnTo;
-      const allowRedirect = (row.type === 'login' || row.type === 'device')
-        && isSafeReturnTo(destCandidate);
-      res.redirect(allowRedirect ? destCandidate : '/');
+      res.status(410).json({ message: 'Email sign-in links are disabled. Use Atmosphere sign-in.' });
     }));
 
     // TV transitional (superseded by the phase-6 device flows): exchange a
@@ -531,20 +363,11 @@ class AuthProvider {
 
     // Phase 7 passkey registration (authenticated web session).
     apiRouter.post('/auth/passkey/register/options', this.requireLogin, asyncHandler(async (req, res) => {
-      const options = await passkeys.registrationOptions(req.account, req);
-      res.json(options);
+      res.status(410).json({ message: 'Passkey auth is disabled. Use Atmosphere sign-in.' });
     }));
 
     apiRouter.post('/auth/passkey/register', this.requireLogin, asyncHandler(async (req, res) => {
-      try {
-        const row = await passkeys.verifyRegistration(req.account, req, req.body || {});
-        if (req.session) {
-          req.session.promptPasskey = false;
-        }
-        res.status(201).json(row);
-      } catch (err) {
-        sendError(res, err, 400);
-      }
+      res.status(410).json({ message: 'Passkey auth is disabled. Use Atmosphere sign-in.' });
     }));
 
     apiRouter.get('/auth/passkeys', this.requireLogin, asyncHandler(async (req, res) => {
@@ -553,36 +376,16 @@ class AuthProvider {
     }));
 
     apiRouter.delete('/auth/passkeys/:id', this.requireLogin, asyncHandler(async (req, res) => {
-      const result = await passkeys.revokePasskey(req.account, req.params.id);
-      if (!result.ok) {
-        res.status(404).json({ message: 'not found' });
-        return;
-      }
-      res.json({ ok: true, lastPasskey: result.lastPasskey });
+      res.status(410).json({ message: 'Passkey auth is disabled. Use Atmosphere sign-in.' });
     }));
 
     // Phase 7 passkey login (public, enumeration-safe).
     apiRouter.post('/auth/passkey/login/options', ipLimiter, asyncHandler(async (req, res) => {
-      const email = normalizeEmail(req.body?.email);
-      const options = await passkeys.loginOptions(req, email);
-      res.json(options);
+      res.status(410).json({ message: 'Passkey auth is disabled. Use Atmosphere sign-in.' });
     }));
 
     apiRouter.post('/auth/passkey/login', ipLimiter, asyncHandler(async (req, res) => {
-      try {
-        const account = await passkeys.verifyLogin(req, req.body?.credential);
-        await regenerateSession(req);
-        req.session.accountId = account.id;
-        req.session.promptPasskey = false;
-        res.json({
-          ok: true,
-          id: account.id,
-          email: account.email,
-          displayName: account.display_name,
-        });
-      } catch (err) {
-        sendError(res, err, 401);
-      }
+      res.status(410).json({ message: 'Passkey auth is disabled. Use Atmosphere sign-in.' });
     }));
 
     apiRouter.post('/auth/logout', (req, res) => {
