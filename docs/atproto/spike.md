@@ -215,19 +215,19 @@ Result (2026-12-20, real Bluesky-hosted account, Popfeed UI):
 
 Run each case and record observed behavior (API + Popfeed UI where applicable).
 
-Local dev-env results below are **repo/API-level only** (local PDS, no Popfeed appview/UI). Popfeed UI columns remain pending.
+Local dev-env results below are **repo/API-level only** (local PDS, no Popfeed appview/UI). Key delete cases were manually confirmed in Popfeed UI (2026-12-22); remaining cases are deferred (not required for Phase A).
 
 | Case | Action | API result (local dev-env) | Popfeed list/library | Popfeed diary/activity | Notes |
 |---|---|---|---|---|---|
-| D1 | Delete `listItem` record | `deleteRecord` 200; subsequent `getRecord` 400 | pending | pending | No repo-level cascade; record simply gone. |
-| D2 | Remove item URI from `list.itemOrder` only (item still exists) | `putRecord` on list 200 (add URI) then 200 (clear `itemOrder`); item `getRecord` still 200 | pending | pending | Confirms item membership/order metadata is independent from item record existence. |
-| D3 | Change `listItem.status` (`#backlog` -> `#in_progress` -> `#finished` -> `#abandoned`) | Each `putRecord` 200; new CID per change; same URI/rkey | pending | pending | All four status knownValues accepted. |
-| D4 | Change `listItem.listUri` in place | `putRecord` 200 (URI unchanged, CID changed) | pending | pending | PDS allows dangling/rewritten `listUri`; old list `itemOrder` not updated automatically. |
-| D5 | Create new list item in target list + delete old item | create 200, delete 200 | pending | pending | Clean at repo level; compare with D4 in Popfeed UI (likely safer). |
-| D6 | Delete referenced `feed.log` | `deleteRecord` 200; subsequent `getRecord` 400 | pending | pending |  |
-| D7 | Delete `feed.review` referenced by `log.reviewUri` (if used) | review created 200, log referencing `reviewUri` created 200, review deleted 200; log still exists (200) and still contains dangling `reviewUri` | pending | pending | No referential integrity; consumers must tolerate missing review targets. |
-| D8 | Delete `feed.comment` (supported subject types only) | create comment (`subjectType=list`) 200; delete 200; `getRecord` 400 after delete. Also created comment with `subjectType="listItem"`: accepted by local dev-env (200, `validationStatus=unknown`) | pending | pending | **Important:** dev-env acceptance of `subjectType=listItem` is not schema-valid evidence; lexicon enum excludes `listItem`. Real/validating behavior must be confirmed. |
-| D9 | Delete list record with items still referencing it | delete list 200; item still exists (200) with dangling `listUri` pointing to deleted list | pending | pending | No referential integrity enforcement at PDS/repo level. |
+| D1 | Delete `listItem` record | `deleteRecord` 200; subsequent `getRecord` 400 | confirmed removed (manual, 2026-12-22) | n/a | No repo-level cascade; record simply gone. |
+| D2 | Remove item URI from `list.itemOrder` only (item still exists) | `putRecord` on list 200 (add URI) then 200 (clear `itemOrder`); item `getRecord` still 200 | deferred | deferred | API-level only; not required for Phase A. Item membership/order metadata is independent from item record existence. |
+| D3 | Change `listItem.status` (`#backlog` -> `#in_progress` -> `#finished` -> `#abandoned`) | Each `putRecord` 200; new CID per change; same URI/rkey | deferred | deferred | API-level only; not required for Phase A. Real sampled items had no `status` (state carried by listType/membership). |
+| D4 | Change `listItem.listUri` in place | `putRecord` 200 (URI unchanged, CID changed) | deferred | deferred | API-level only; defer to Phase D. Prefer D5 (create new + delete old) for moves unless UI proves in-place move is clean. |
+| D5 | Create new list item in target list + delete old item | create 200, delete 200 | deferred | deferred | API-level only; defer to Phase D. Default move strategy (unambiguous). |
+| D6 | Delete referenced `feed.log` | `deleteRecord` 200; subsequent `getRecord` 400 | n/a | confirmed removed (manual, 2026-12-22) |  |
+| D7 | Delete `feed.review` referenced by `log.reviewUri` (if used) | review created 200, log referencing `reviewUri` created 200, review deleted 200; log still exists (200) and still contains dangling `reviewUri` | deferred | deferred | API-level only; not required for Phase A. Consumers must tolerate missing review targets. |
+| D8 | Delete `feed.comment` (supported subject types only) | create comment (`subjectType=list`) 200; delete 200; `getRecord` 400 after delete. Also created comment with `subjectType="listItem"`: accepted by local dev-env (200, `validationStatus=unknown`) | deferred | deferred | API-level only; not required for Phase A. **Do not** test `subjectType=listItem` on real PDS (schema excludes it). |
+| D9 | Delete list record with items still referencing it | delete list 200; item still exists (200) with dangling `listUri` pointing to deleted list | confirmed list removed (manual, 2026-12-22) | n/a | No referential integrity enforcement at PDS/repo level; consumers must tolerate dangling refs. |
 
 ### 0.5 Real record capture (read-only)
 
@@ -249,11 +249,11 @@ Questions to answer from samples:
 
 ### 0.6 Decisions to record
 
-- [ ] OAuth scopes + client metadata/callback URLs (hosted/LAN).
-- [ ] DID-canonical identity confirmed; handle display/lookup only.
-- [ ] System `listType` mapping table.
+- [~] OAuth scopes + client metadata/callback URLs (hosted/LAN). Hosted settled (`atproto transition:generic`, PAR required by bsky.social; client metadata/JWKS/callback/start/disconnect/status routes under `/api/auth/atproto/*`). LAN strategy still pending (default: app-password fallback unless localhost OAuth client-id flow validated).
+- [x] DID-canonical identity confirmed; handle display/lookup only.
+- [~] System `listType` mapping table. Observed: `default`, `watched_tv_shows`, `currently_watching_tv_shows`, `watched_movies`, `read_books`, `currently_reading_books`, `to_read_books`. Still unconfirmed: movie watchlist, currently-watching movies, want-to-watch movies, abandoned/maybe equivalents (if any).
 - [ ] "Maybe/Someday" representation (Popfeed list type vs local-only).
-- [ ] Delete semantics for mirrored records (delete record vs move/remove membership).
+- [x] Delete semantics for mirrored records (delete record vs move/remove membership). **Delete the ATProto record** (confirmed: deleted listItem/log/list disappear in Popfeed UI, manual 2026-12-22). For list moves, default to D5 (create new item + delete old) at Phase D; defer D4 in-place `listUri` rewrite unless proven clean.
 - [ ] Whether to cross-post local comments as `feed.note` in addition to `app.creditsroll.watchlist.comment`.
 
 ## Command cookbook
@@ -339,10 +339,12 @@ Matrix outcomes (API-level):
 - OAuth scopes accepted: `atproto transition:generic` (verified on bsky.social/Bluesky-hosted PDS; list/listItem/log create+delete succeeded)
 - OAuth client metadata/callback URLs chosen: hosted under `APP_URL` at `/api/auth/atproto/client-metadata.json`, `/api/auth/atproto/jwks.json`, `/api/auth/atproto/callback`, `/api/auth/atproto/start`, `/api/auth/atproto/disconnect`, `/api/auth/atproto/status`
 - LAN strategy (OAuth localhost vs app-password fallback): pending (default recommendation: app-password fallback for LAN)
+- DID identity: canonical by DID; handle is display/lookup only.
 - System `listType` values observed (partial): `default`, `watched_tv_shows`, `currently_watching_tv_shows`, `watched_movies`, `read_books`, `currently_reading_books`, `to_read_books`. Still unconfirmed: movie watchlist, currently-watching movies, want-to-watch movies, abandoned/maybe equivalents (if any).
 - Popfeed displays third-party list/listItem/log writes: **yes** (real account smoke test 2026-12-20: list, listItem, log all visible in Popfeed UI)
 - Popfeed Activity emitted for third-party writes: **yes** (Activity entry appeared for the smoke-test log/write)
-- Delete matrix summary: repo/API mechanics verified locally; Popfeed UI behavior pending
+- Delete matrix summary: repo/API mechanics verified locally (D1-D9). Popfeed UI delete behavior manually confirmed (2026-12-22): deleting `listItem` / `log` / `list` records removes them from Popfeed. D2-D5/D7/D8 UI checks deferred (not required for Phase A); D4/D5 move semantics deferred to Phase D (default to D5 create-new+delete-old).
+- Delete semantics decision: **delete the ATProto record** for mirrored removals. For moves, prefer create-new+delete-old (D5) over in-place `listUri` rewrite (D4) until proven otherwise.
 - Schema drift / surprises:
   - Local dev-env PDS accepted unknown Popfeed NSID records with `validationStatus: "unknown"` (no lexicon validation). Real hosted PDS behavior may differ.
   - `feed.comment` schema excludes `listItem` subjectType (confirmed), but unvalidated PDS accepted it; do not rely on this.
@@ -351,7 +353,7 @@ Matrix outcomes (API-level):
   - Real account data shows state carried primarily by `listType`/list membership; `status` was absent on sampled TV items (even though schema supports it). Mapping should treat `status` as optional and prefer listType+membership.
   - TV `listItem` records can include large `watchedEpisodes` arrays (max 126 observed) and `sourceLogUri`/`startedAt`/`completedAt`; movie/book items may have different field sets.
   - TV logs observed as show-level `historical:true` minimal records (no rating/poster/reviewUri), while movie logs were richer. Import mapping must handle both shapes.
-- Go/no-go for Phase A: **go**. OAuth+scope+record write/delete verified on prod (`creditsroll.app`) against real Bluesky PDS (2026-12-22). Remaining before full publish rollout: token refresh/session-restore durability over time, delete-matrix UI behavior in Popfeed, movie-watchlist/currently-watching-movies listType confirmation, and Phase A hardening (persistent OAuth state store, explicit claim-confirm UX, handle/PDS capture).
+- Go/no-go for Phase A: **go**. OAuth+scope+record write/delete verified on prod (`creditsroll.app`) against real Bluesky PDS (2026-12-22). Key delete semantics confirmed in Popfeed UI (2026-12-22). Remaining before full publish rollout: token refresh/session-restore durability over time, movie-watchlist/currently-watching-movies listType confirmation, LAN OAuth/app-password strategy, and Phase A hardening (persistent OAuth state store durability, explicit claim-confirm UX polish, handle/PDS capture).
 
 ## References
 
