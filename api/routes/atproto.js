@@ -58,11 +58,17 @@ function mountAtprotoRoutes(apiRouter, deps) {
 
   apiRouter.get('/auth/atproto/status', requireAuth, asyncHandler(async (req, res) => {
     if (!atproto.atprotoEnabled()) {
-      res.json({ enabled: false, linked: false, identity: null });
+      res.json({
+        enabled: false, linked: false, identity: null, pendingClaim: null,
+      });
       return;
     }
-    const { AtprotoIdentity } = metaDb().models;
+    const { AtprotoIdentity, AtprotoOAuthClaim } = metaDb().models;
     const row = await AtprotoIdentity.findOne({
+      where: { account_id: req.account.id },
+      order: [['updatedAt', 'DESC']],
+    });
+    const pending = await AtprotoOAuthClaim.findOne({
       where: { account_id: req.account.id },
       order: [['updatedAt', 'DESC']],
     });
@@ -70,6 +76,12 @@ function mountAtprotoRoutes(apiRouter, deps) {
       enabled: true,
       linked: Boolean(row && !row.revoked_at),
       identity: toPublicIdentity(row),
+      pendingClaim: pending && pending.expires_at.getTime() > Date.now() ? {
+        did: pending.did,
+        handle: pending.handle,
+        pdsUrl: pending.pds_url,
+        expiresAt: pending.expires_at,
+      } : null,
     });
   }));
 
@@ -276,7 +288,9 @@ function mountAtprotoRoutes(apiRouter, deps) {
         return;
       }
 
-      const { AtprotoIdentity, AppConfig, Account } = metaDb().models;
+      const {
+        AtprotoIdentity, AppConfig, Account, AtprotoOAuthClaim,
+      } = metaDb().models;
       const account = await Account.findByPk(accountId);
       if (!account || account.status === 'disabled') {
         sendError(res, new ErrorWithStatus('Account not available', 403));
@@ -298,16 +312,6 @@ function mountAtprotoRoutes(apiRouter, deps) {
         return;
       }
 
-      // One-time claim guard for single-account installs (Phase A plan).
-      const [claim] = await AppConfig.findOrCreate({
-        where: { key: 'atproto.claimed_account_id' },
-        defaults: { value: String(accountId) },
-      });
-      if (String(claim.value) !== String(accountId)) {
-        sendError(res, new ErrorWithStatus('ATProto identity has already been claimed on this install', 409));
-        return;
-      }
-
       const pending = atproto.consumePendingSession(did);
       let resolved = { handle: null, pdsUrl: null };
       try {
@@ -315,35 +319,124 @@ function mountAtprotoRoutes(apiRouter, deps) {
       } catch (e) {
         debug(`resolve identity failed for ${did}: ${e.message}`);
       }
-      const row = existingForDid || existingForAccount || await AtprotoIdentity.create({
+
+      const isRefresh = Boolean(existingForDid && existingForDid.account_id === accountId)
+        || Boolean(existingForAccount && existingForAccount.did === did);
+
+      if (isRefresh) {
+        const row = existingForDid || existingForAccount;
+        const updates = {
+          account_id: accountId,
+          did,
+          handle: resolved.handle || session?.handle || row.handle || null,
+          pds_url: resolved.pdsUrl || row.pds_url || null,
+          scopes: atproto.atprotoScope(),
+          claimed_at: row.claimed_at || new Date(),
+          last_verified_at: new Date(),
+          revoked_at: null,
+        };
+        if (pending) updates.encrypted_session = encryptJson(pending);
+        await row.update(updates);
+        debug(`Refreshed ATProto DID ${did} for account ${accountId}`);
+        res.redirect(`${atproto.appBaseUrl()}/?atproto=linked`);
+        return;
+      }
+
+      // New link: require explicit confirmation (A3).
+      const [claimGuard] = await AppConfig.findOrCreate({
+        where: { key: 'atproto.claimed_account_id' },
+        defaults: { value: String(accountId) },
+      });
+      if (String(claimGuard.value) !== String(accountId)) {
+        sendError(res, new ErrorWithStatus('ATProto identity has already been claimed on this install', 409));
+        return;
+      }
+
+      const encryptedSession = pending ? encryptJson(pending) : null;
+      await AtprotoOAuthClaim.destroy({ where: { account_id: accountId } });
+      await AtprotoOAuthClaim.create({
         id: crypto.randomUUID(),
         account_id: accountId,
         did,
-      });
-      const updates = {
-        account_id: accountId,
-        did,
-        handle: resolved.handle || session?.handle || row.handle || null,
-        pds_url: resolved.pdsUrl || row.pds_url || null,
+        handle: resolved.handle || session?.handle || null,
+        pds_url: resolved.pdsUrl || null,
+        encrypted_session: encryptedSession,
         scopes: atproto.atprotoScope(),
-        claimed_at: row.claimed_at || new Date(),
-        last_verified_at: new Date(),
-        revoked_at: null,
-      };
-      // sessionStore.set() already persisted the serialized session when the row
-      // existed. If no row existed during callback, we stashed it in memory.
-      if (pending) {
-        updates.encrypted_session = encryptJson(pending);
-      }
-      await row.update(updates);
-
-      debug(`Linked ATProto DID ${did} to account ${accountId}`);
-      // Redirect back to app settings; keep it simple for now.
-      res.redirect(`${atproto.appBaseUrl()}/?atproto=linked`);
+        expires_at: new Date(Date.now() + 15 * 60 * 1000),
+      });
+      debug(`Created pending ATProto claim for account ${accountId} (${did})`);
+      res.redirect(`${atproto.appBaseUrl()}/?atproto=confirm`);
     } catch (e) {
       debug(`ATProto callback failed: ${e.message}`);
       res.status(400).send('ATProto authorization failed');
     }
+  }));
+
+  apiRouter.post('/auth/atproto/claim/confirm', requireAuth, limiter, asyncHandler(async (req, res) => {
+    if (!atproto.atprotoEnabled()) {
+      sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));
+      return;
+    }
+    const { AtprotoOAuthClaim, AtprotoIdentity, AppConfig } = metaDb().models;
+    const claim = await AtprotoOAuthClaim.findOne({
+      where: { account_id: req.account.id },
+      order: [['updatedAt', 'DESC']],
+    });
+    if (!claim) {
+      sendError(res, new ErrorWithStatus('No pending ATProto claim', 404));
+      return;
+    }
+    if (claim.expires_at.getTime() <= Date.now()) {
+      await claim.destroy().catch(() => {});
+      sendError(res, new ErrorWithStatus('ATProto claim expired', 400));
+      return;
+    }
+
+    const existingForDid = await AtprotoIdentity.findOne({ where: { did: claim.did } });
+    if (existingForDid && existingForDid.account_id !== req.account.id) {
+      await claim.destroy().catch(() => {});
+      sendError(res, new ErrorWithStatus('This DID is already linked to a different account', 409));
+      return;
+    }
+
+    const [claimGuard] = await AppConfig.findOrCreate({
+      where: { key: 'atproto.claimed_account_id' },
+      defaults: { value: String(req.account.id) },
+    });
+    if (String(claimGuard.value) !== String(req.account.id)) {
+      sendError(res, new ErrorWithStatus('ATProto identity has already been claimed on this install', 409));
+      return;
+    }
+
+    const row = existingForDid || await AtprotoIdentity.create({
+      id: crypto.randomUUID(),
+      account_id: req.account.id,
+      did: claim.did,
+    });
+    await row.update({
+      account_id: req.account.id,
+      did: claim.did,
+      handle: claim.handle || row.handle || null,
+      pds_url: claim.pds_url || row.pds_url || null,
+      encrypted_session: claim.encrypted_session || row.encrypted_session || null,
+      scopes: claim.scopes || atproto.atprotoScope(),
+      claimed_at: row.claimed_at || new Date(),
+      last_verified_at: new Date(),
+      revoked_at: null,
+    });
+    await claim.destroy();
+    debug(`Confirmed ATProto claim for account ${req.account.id} (${claim.did})`);
+    res.json({ ok: true, linked: true, identity: toPublicIdentity(row) });
+  }));
+
+  apiRouter.post('/auth/atproto/claim/cancel', requireAuth, limiter, asyncHandler(async (req, res) => {
+    if (!atproto.atprotoEnabled()) {
+      sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));
+      return;
+    }
+    const { AtprotoOAuthClaim } = metaDb().models;
+    const destroyed = await AtprotoOAuthClaim.destroy({ where: { account_id: req.account.id } });
+    res.json({ ok: true, cancelled: destroyed > 0 });
   }));
 }
 

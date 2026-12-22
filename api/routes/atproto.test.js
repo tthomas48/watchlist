@@ -8,6 +8,7 @@ jest.mock('../atproto/oauth', () => ({
   startAuthorization: jest.fn(),
   handleCallback: jest.fn(),
   consumePendingSession: jest.fn(() => null),
+  resolveDidIdentity: jest.fn(async () => ({ handle: null, pdsUrl: null })),
 }));
 
 const path = require('path');
@@ -133,6 +134,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   jest.clearAllMocks();
   await models.AtprotoIdentity.destroy({ where: {} });
+  await models.AtprotoOAuthClaim.destroy({ where: {} });
   await models.AppConfig.destroy({ where: { key: 'atproto.claimed_account_id' } });
 });
 
@@ -149,7 +151,9 @@ describe('atproto routes', () => {
     const req = accountReq(account);
     const res = makeRes();
     await callRoute(routes.get['/auth/atproto/status'], req, res);
-    expect(res.body).toEqual({ enabled: false, linked: false, identity: null });
+    expect(res.body).toEqual({
+      enabled: false, linked: false, identity: null, pendingClaim: null,
+    });
   });
 
   test('status returns linked identity when present', async () => {
@@ -245,8 +249,9 @@ describe('atproto routes', () => {
     expect(res.statusCode).toBe(409);
   });
 
-  test('callback links identity and redirects on success', async () => {
+  test('callback creates pending claim for new link and redirects to confirm', async () => {
     atproto.atprotoEnabled.mockReturnValue(true);
+    atproto.resolveDidIdentity.mockResolvedValue({ handle: 'alice.bsky.social', pdsUrl: 'https://pds.example' });
     const account = await createAccount();
     atproto.handleCallback.mockResolvedValue({
       session: { did: 'did:plc:abc123', handle: 'alice.bsky.social' },
@@ -257,11 +262,52 @@ describe('atproto routes', () => {
     const req = makeReq({ url: '/auth/atproto/callback?code=x&state=y' });
     const res = makeRes();
     await callRoute(routes.get['/auth/atproto/callback'], req, res);
-    expect(res.redirectedTo).toBe('https://watchlist.test/?atproto=linked');
+    expect(res.redirectedTo).toBe('https://watchlist.test/?atproto=confirm');
+    const row = await models.AtprotoIdentity.findOne({ where: { account_id: account.id } });
+    expect(row).toBeNull();
+    const claim = await models.AtprotoOAuthClaim.findOne({ where: { account_id: account.id } });
+    expect(claim.did).toBe('did:plc:abc123');
+    expect(claim.handle).toBe('alice.bsky.social');
+    expect(claim.encrypted_session).toMatch(/^v1:/);
+  });
+
+  test('claim confirm links identity', async () => {
+    atproto.atprotoEnabled.mockReturnValue(true);
+    const account = await createAccount();
+    await models.AtprotoOAuthClaim.create({
+      account_id: account.id,
+      did: 'did:plc:abc123',
+      handle: 'alice.bsky.social',
+      pds_url: 'https://pds.example',
+      encrypted_session: 'v1:encrypted',
+      scopes: 'atproto transition:generic',
+      expires_at: new Date(Date.now() + 60000),
+    });
+    const req = accountReq(account);
+    const res = makeRes();
+    await callRoute(routes.post['/auth/atproto/claim/confirm'], req, res);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.identity.did).toBe('did:plc:abc123');
     const row = await models.AtprotoIdentity.findOne({ where: { account_id: account.id } });
     expect(row.did).toBe('did:plc:abc123');
-    expect(row.handle).toBe('alice.bsky.social');
-    expect(row.encrypted_session).toMatch(/^v1:/);
-    expect(row.revoked_at).toBeNull();
+    expect(row.encrypted_session).toBe('v1:encrypted');
+    const claim = await models.AtprotoOAuthClaim.findOne({ where: { account_id: account.id } });
+    expect(claim).toBeNull();
+  });
+
+  test('claim cancel removes pending claim', async () => {
+    atproto.atprotoEnabled.mockReturnValue(true);
+    const account = await createAccount();
+    await models.AtprotoOAuthClaim.create({
+      account_id: account.id,
+      did: 'did:plc:abc123',
+      expires_at: new Date(Date.now() + 60000),
+    });
+    const req = accountReq(account);
+    const res = makeRes();
+    await callRoute(routes.post['/auth/atproto/claim/cancel'], req, res);
+    expect(res.body).toEqual({ ok: true, cancelled: true });
+    const claim = await models.AtprotoOAuthClaim.findOne({ where: { account_id: account.id } });
+    expect(claim).toBeNull();
   });
 });
