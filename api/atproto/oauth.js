@@ -37,9 +37,21 @@ function appBaseUrl() {
 /**
  * Scope for Popfeed list/item/log writes. Configurable because granular scope
  * support varies by PDS (Phase 0.2).
+ *
+ * When ATPROTO_SPACES_ENABLED=true, also request Creditsroll library space
+ * scopes (personal space, authority=self). No fallback: PDS must support spaces.
  */
 function atprotoScope() {
-  return String(process.env.ATPROTO_SCOPE || 'atproto transition:generic').trim();
+  const base = String(process.env.ATPROTO_SCOPE || 'atproto transition:generic').trim();
+  const spaces = String(process.env.ATPROTO_SPACES_ENABLED || '').trim().toLowerCase() === 'true';
+  if (!spaces) return base;
+  const spaceScopes = [
+    'space:app.creditsroll.library?authority=self&manage=create&manage=update&manage=delete',
+    'space:app.creditsroll.library?authority=self',
+  ];
+  const parts = new Set(base.split(/\s+/).filter(Boolean));
+  spaceScopes.forEach((s) => parts.add(s));
+  return Array.from(parts).join(' ');
 }
 
 function clientMetadata() {

@@ -1,6 +1,5 @@
 const {
   spacesEnabled,
-  isSpaceSyncAvailable,
   spaceRef,
   syncSettings,
   syncStreamingPrefs,
@@ -17,13 +16,11 @@ describe('space_sync', () => {
   test('disabled by default', () => {
     delete process.env.ATPROTO_SPACES_ENABLED;
     expect(spacesEnabled()).toBe(false);
-    expect(isSpaceSyncAvailable()).toBe(false);
   });
 
   test('enabled via env flag', () => {
     process.env.ATPROTO_SPACES_ENABLED = 'true';
     expect(spacesEnabled()).toBe(true);
-    expect(isSpaceSyncAvailable()).toBe(true);
   });
 
   test('spaceRef format', () => {

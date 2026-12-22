@@ -19,6 +19,8 @@
   },
   "dependencies": {
     "@atproto/jwk-jose": "0.3.0",
+    "@atproto/lex": "0.1.5",
+    "@atproto/lex-space": "0.2.0",
     "@atproto/oauth-client-node": "0.6.1",
     "@devicefarmer/adbkit": "^4.0.0",
     "@emotion/react": "^11.14.0",
