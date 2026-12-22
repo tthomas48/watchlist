@@ -309,24 +309,28 @@ function mountAtprotoRoutes(apiRouter, deps) {
       }
 
       const pending = atproto.consumePendingSession(did);
-      const encryptedSession = encryptJson(pending || session);
       const profile = typeof session?.did === 'string' ? session.did : did;
       const row = existingForDid || existingForAccount || await AtprotoIdentity.create({
         id: crypto.randomUUID(),
         account_id: accountId,
         did,
       });
-      await row.update({
+      const updates = {
         account_id: accountId,
         did,
         handle: session?.handle || row.handle || null,
         pds_url: session?.server?.issuer || session?.pdsUrl || row.pds_url || null,
-        encrypted_session: encryptedSession,
         scopes: atproto.atprotoScope(),
         claimed_at: row.claimed_at || new Date(),
         last_verified_at: new Date(),
         revoked_at: null,
-      });
+      };
+      // sessionStore.set() already persisted the serialized session when the row
+      // existed. If no row existed during callback, we stashed it in memory.
+      if (pending) {
+        updates.encrypted_session = encryptJson(pending);
+      }
+      await row.update(updates);
 
       debug(`Linked ATProto DID ${did} to account ${accountId} (${profile})`);
       // Redirect back to app settings; keep it simple for now.
