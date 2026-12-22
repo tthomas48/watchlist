@@ -1,0 +1,21 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.person",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "A recommender/person used by Creditsroll (private by default).",
+      "record": {
+        "type": "object",
+        "required": ["name", "createdAt"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 256 },
+          "avatar": { "type": "string", "maxLength": 2048, "description": "Avatar URL/path or blob ref (TBD)." },
+          "createdAt": { "type": "string", "format": "datetime" },
+          "updatedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

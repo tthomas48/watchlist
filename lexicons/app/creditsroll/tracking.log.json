@@ -1,0 +1,28 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.tracking.log",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "Popfeed-shaped log/diary record for private Creditsroll space sync/migration. Field-compatible with social.popfeed.feed.log where practical.",
+      "record": {
+        "type": "object",
+        "required": ["creativeWorkType", "identifiers", "experiencedOn", "createdAt"],
+        "properties": {
+          "creativeWorkType": { "type": "string", "maxLength": 32 },
+          "identifiers": { "type": "unknown" },
+          "title": { "type": "string", "maxLength": 512 },
+          "experiencedOn": { "type": "string", "maxLength": 32, "description": "YYYY-MM-DD" },
+          "createdAt": { "type": "string", "format": "datetime" },
+          "rating": { "type": "integer", "minimum": 0, "maximum": 10 },
+          "isRevisit": { "type": "boolean" },
+          "historical": { "type": "boolean" },
+          "reviewUri": { "type": "string", "format": "at-uri" },
+          "startedOn": { "type": "string", "maxLength": 32 },
+          "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 } }
+        }
+      }
+    }
+  }
+}

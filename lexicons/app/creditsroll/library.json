@@ -1,0 +1,23 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.library",
+  "defs": {
+    "main": {
+      "type": "space",
+      "key": "literal:self",
+      "title": "Creditsroll Library",
+      "description": "Private Creditsroll personal library space for settings, preferences, and Popfeed-shaped tracking records.",
+      "collections": [
+        "app.creditsroll.settings",
+        "app.creditsroll.streamingPrefs",
+        "app.creditsroll.moodMap",
+        "app.creditsroll.listPrefs",
+        "app.creditsroll.person",
+        "app.creditsroll.recommendation",
+        "app.creditsroll.tracking.list",
+        "app.creditsroll.tracking.listItem",
+        "app.creditsroll.tracking.log"
+      ]
+    }
+  }
+}

@@ -46,6 +46,7 @@ const mountRogerEbertRoutes = require('./routes/rogerebert');
 const mountTrailerRoutes = require('./routes/trailer');
 const mountPeopleRoutes = require('./routes/people');
 const mountAtprotoRoutes = require('./routes/atproto');
+const spaceSync = require('./atproto/space_sync');
 const { normalizeTrailerField } = require('./trailer');
 const posterServe = require('./poster_serve');
 
@@ -447,6 +448,10 @@ class Api {
       }
       const saved = await settings.save();
       await this.receivers.updateForAccount(req.account.id, req.tenant.models, saved);
+      // Best-effort: S3 space sync (no-op unless ATPROTO_SPACES_ENABLED=true; never blocks save).
+      spaceSync.syncSettings({ row: saved }).catch((e) => {
+        debug(`settings space sync skipped/failed: ${e.message}`);
+      });
       res.json(saved);
     });
 
@@ -722,6 +727,10 @@ class Api {
         row.addonsByHost = serialized.addonsByHost;
         row.receiversEnabled = serialized.receiversEnabled;
         await row.save();
+        // Best-effort: S3 space sync (no-op unless ATPROTO_SPACES_ENABLED=true; never blocks save).
+        spaceSync.syncStreamingPrefs({ row }).catch((e) => {
+          debug(`streaming prefs space sync skipped/failed: ${e.message}`);
+        });
         res.json(parseAccessResponse(row));
       } catch (e) {
         this.handleError(res, e);

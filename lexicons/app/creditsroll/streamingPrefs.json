@@ -1,0 +1,33 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.streamingPrefs",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "literal:self",
+      "description": "Streaming availability preferences (private).",
+      "record": {
+        "type": "object",
+        "required": ["country", "createdAt"],
+        "properties": {
+          "country": { "type": "string", "maxLength": 8, "description": "Streaming country code (e.g. us)." },
+          "directServiceIds": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 64 },
+            "description": "Enabled direct streaming service IDs."
+          },
+          "addonsByHost": {
+            "type": "unknown",
+            "description": "Map of host/service -> addon IDs (JSON object)."
+          },
+          "receiversEnabled": {
+            "type": "unknown",
+            "description": "Map of receiver/service enabled flags (JSON object)."
+          },
+          "createdAt": { "type": "string", "format": "datetime" },
+          "updatedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

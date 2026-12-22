@@ -1,0 +1,21 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.recommendation",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "A recommendation link between a person and a watchable/tracking item (private by default).",
+      "record": {
+        "type": "object",
+        "required": ["personRkey", "subjectUri", "createdAt"],
+        "properties": {
+          "personRkey": { "type": "string", "maxLength": 128 },
+          "subjectUri": { "type": "string", "maxLength": 2048, "description": "Tracking record URI or local subject identifier." },
+          "note": { "type": "string", "maxLength": 2000 },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}
