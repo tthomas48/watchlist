@@ -3,6 +3,8 @@ const debug = require('debug')('watchlist:atproto:oauth');
 const { metaDb } = require('../meta_db');
 const mailer = require('../auth/mailer');
 const { encryptJson, decryptJson } = require('./crypto');
+const { createOAuthStateStore } = require('./state_store');
+const { resolveDidIdentity } = require('./identity');
 
 let clientPromise;
 const pendingSessions = new Map(); // did -> session (when row not linked yet)
@@ -116,7 +118,7 @@ async function getClient() {
     // eslint-disable-next-line import/no-unresolved -- ESM package, resolved at runtime
     const { NodeOAuthClient } = await import('@atproto/oauth-client-node');
     const keyset = await getKeyset();
-    const stateStore = new Map();
+    const stateStore = createOAuthStateStore();
     const sessionStore = {
       async set(sub, session) {
         const { AtprotoIdentity } = metaDb().models;
@@ -172,7 +174,7 @@ async function getClient() {
       stateStore: {
         async set(key, internalState) { stateStore.set(key, internalState); },
         async get(key) { return stateStore.get(key); },
-        async del(key) { stateStore.delete(key); },
+        async del(key) { stateStore.del(key); },
       },
       sessionStore,
     });
@@ -209,4 +211,5 @@ module.exports = {
   startAuthorization,
   handleCallback,
   consumePendingSession,
+  resolveDidIdentity,
 };

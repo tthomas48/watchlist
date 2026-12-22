@@ -180,16 +180,20 @@ Notes:
 - Dev-env is ephemeral/in-memory; the first run was killed by a 120s tool timeout and had to be restarted, losing prior in-memory records. Recreated account/records after restart.
 
 ### 0.2 OAuth feasibility (real PDS)
-- [ ] Confirm OAuth works against target real PDS (hosted flow).
-- [ ] Verify scopes needed for repo record create/put/delete on:
-  - `social.popfeed.feed.list`
-  - `social.popfeed.feed.listItem`
-  - `social.popfeed.feed.log`
-- [ ] Verify granular scope support / exact scope strings accepted.
-- [ ] Decide callback/client-metadata URLs:
-  - hosted (proposed): `GET /api/auth/atproto/client-metadata.json`, `GET /api/auth/atproto/callback`, `POST /api/auth/atproto/start`, `POST /api/auth/atproto/disconnect`, `GET /api/auth/atproto/status` under existing `/api` mount.
-  - LAN: confirm localhost OAuth client-id exception viability; otherwise document app-password fallback as LAN-only path.
+- [x] Confirm OAuth works against target real PDS (hosted flow). Verified on `https://creditsroll.app` (2026-12-21/22) against Bluesky-hosted PDS (`morel.us-east.host.bsky.network`, auth server `bsky.social`): start -> authorize -> callback -> status(linked) -> disconnect worked.
+- [x] Verify scopes needed for repo record create/put/delete on:
+  - `social.popfeed.feed.list` (create+delete OK)
+  - `social.popfeed.feed.listItem` (create+delete OK)
+  - `social.popfeed.feed.log` (create+delete OK)
+- [x] Verify granular scope support / exact scope strings accepted.
+  - Accepted/working scope: `atproto transition:generic` (also advertised by `bsky.social` OAuth server metadata).
+  - Note: PAR is required by bsky.social (`require_pushed_authorization_requests: true`) — handled by `@atproto/oauth-client-node`.
+- [x] Decide callback/client-metadata URLs:
+  - hosted: `GET /api/auth/atproto/client-metadata.json`, `GET /api/auth/atproto/jwks.json`, `GET /api/auth/atproto/callback`, `POST /api/auth/atproto/start`, `POST /api/auth/atproto/disconnect`, `GET /api/auth/atproto/status` under existing `/api` mount.
+  - LAN: still pending decision; default to app-password fallback unless localhost OAuth client-id flow is validated.
 - [ ] Confirm token/session refresh behavior and storage requirements.
+
+Prod smoke-test (2026-12-22, authenticated, linked account): created throwaway list/item/log then deleted all three successfully via stored OAuth session (`smoke-test` endpoint).
 
 ### 0.3 Write/display smoke test (real account, mutating)
 - [x] Create throwaway `feed.list` record.
@@ -332,9 +336,9 @@ Matrix outcomes (API-level):
 
 ## Findings / decisions (fill in during execution)
 
-- OAuth scopes accepted: pending (real PDS test)
-- OAuth client metadata/callback URLs chosen: pending (proposed in doc; not verified)
-- LAN strategy (OAuth localhost vs app-password fallback): pending
+- OAuth scopes accepted: `atproto transition:generic` (verified on bsky.social/Bluesky-hosted PDS; list/listItem/log create+delete succeeded)
+- OAuth client metadata/callback URLs chosen: hosted under `APP_URL` at `/api/auth/atproto/client-metadata.json`, `/api/auth/atproto/jwks.json`, `/api/auth/atproto/callback`, `/api/auth/atproto/start`, `/api/auth/atproto/disconnect`, `/api/auth/atproto/status`
+- LAN strategy (OAuth localhost vs app-password fallback): pending (default recommendation: app-password fallback for LAN)
 - System `listType` values observed (partial): `default`, `watched_tv_shows`, `currently_watching_tv_shows`, `watched_movies`, `read_books`, `currently_reading_books`, `to_read_books`. Still unconfirmed: movie watchlist, currently-watching movies, want-to-watch movies, abandoned/maybe equivalents (if any).
 - Popfeed displays third-party list/listItem/log writes: **yes** (real account smoke test 2026-12-20: list, listItem, log all visible in Popfeed UI)
 - Popfeed Activity emitted for third-party writes: **yes** (Activity entry appeared for the smoke-test log/write)
@@ -347,7 +351,7 @@ Matrix outcomes (API-level):
   - Real account data shows state carried primarily by `listType`/list membership; `status` was absent on sampled TV items (even though schema supports it). Mapping should treat `status` as optional and prefer listType+membership.
   - TV `listItem` records can include large `watchedEpisodes` arrays (max 126 observed) and `sourceLogUri`/`startedAt`/`completedAt`; movie/book items may have different field sets.
   - TV logs observed as show-level `historical:true` minimal records (no rating/poster/reviewUri), while movie logs were richer. Import mapping must handle both shapes.
-- Go/no-go for Phase A: **go** for Phase A/B planning with confidence on record shape/display. Remaining blockers before full publish rollout: OAuth scope/flow verification on real PDS (0.2), delete-matrix UI behavior in Popfeed, and movie-watchlist/currently-watching-movies listType confirmation.
+- Go/no-go for Phase A: **go**. OAuth+scope+record write/delete verified on prod (`creditsroll.app`) against real Bluesky PDS (2026-12-22). Remaining before full publish rollout: token refresh/session-restore durability over time, delete-matrix UI behavior in Popfeed, movie-watchlist/currently-watching-movies listType confirmation, and Phase A hardening (persistent OAuth state store, explicit claim-confirm UX, handle/PDS capture).
 
 ## References
 

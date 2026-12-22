@@ -309,7 +309,12 @@ function mountAtprotoRoutes(apiRouter, deps) {
       }
 
       const pending = atproto.consumePendingSession(did);
-      const profile = typeof session?.did === 'string' ? session.did : did;
+      let resolved = { handle: null, pdsUrl: null };
+      try {
+        resolved = await atproto.resolveDidIdentity(did);
+      } catch (e) {
+        debug(`resolve identity failed for ${did}: ${e.message}`);
+      }
       const row = existingForDid || existingForAccount || await AtprotoIdentity.create({
         id: crypto.randomUUID(),
         account_id: accountId,
@@ -318,8 +323,8 @@ function mountAtprotoRoutes(apiRouter, deps) {
       const updates = {
         account_id: accountId,
         did,
-        handle: session?.handle || row.handle || null,
-        pds_url: session?.server?.issuer || session?.pdsUrl || row.pds_url || null,
+        handle: resolved.handle || session?.handle || row.handle || null,
+        pds_url: resolved.pdsUrl || row.pds_url || null,
         scopes: atproto.atprotoScope(),
         claimed_at: row.claimed_at || new Date(),
         last_verified_at: new Date(),
@@ -332,7 +337,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
       }
       await row.update(updates);
 
-      debug(`Linked ATProto DID ${did} to account ${accountId} (${profile})`);
+      debug(`Linked ATProto DID ${did} to account ${accountId}`);
       // Redirect back to app settings; keep it simple for now.
       res.redirect(`${atproto.appBaseUrl()}/?atproto=linked`);
     } catch (e) {
