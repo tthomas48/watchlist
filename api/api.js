@@ -594,6 +594,13 @@ class Api {
         await req.models.Episode.destroy({ where: { watchable_id: watchable.id } });
         await req.models.WatchablePerson.destroy({ where: { watchableId: watchable.id } });
         await req.models.Notification.destroy({ where: { watchable_id: watchable.id } });
+        if (spaceSync.spacesEnabled()) {
+          await spaceSync.deleteWatchableRecord({
+            accountId: req.account.id,
+            watchableId: watchable.id,
+            models: req.models,
+          });
+        }
         await watchable.destroy();
         res.status(204).send();
       } catch (e) {

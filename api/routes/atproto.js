@@ -429,6 +429,47 @@ function mountAtprotoRoutes(apiRouter, deps) {
     res.json({ ok: true, linked: true, identity: toPublicIdentity(row) });
   }));
 
+  apiRouter.get('/auth/atproto/sync-status', requireAuth, asyncHandler(async (req, res) => {
+    if (!atproto.atprotoEnabled()) {
+      res.json({ enabled: false, links: [] });
+      return;
+    }
+    const AtRecordLink = req.models?.AtRecordLink;
+    if (!AtRecordLink) {
+      res.json({ enabled: true, links: [], message: 'AtRecordLink model not available' });
+      return;
+    }
+    const links = await AtRecordLink.findAll({ order: [['updatedAt', 'DESC']] });
+    const byCollection = {};
+    links.forEach((link) => {
+      const key = String(link.collection || 'unknown');
+      byCollection[key] = (byCollection[key] || 0) + 1;
+    });
+    res.json({
+      enabled: true,
+      count: links.length,
+      byCollection,
+      links: links.map((l) => ({
+        id: l.id,
+        location: l.location,
+        authorityDid: l.authorityDid,
+        spaceType: l.spaceType,
+        collection: l.collection,
+        rkey: l.rkey,
+        uri: l.uri,
+        cid: l.cid,
+        rev: l.rev,
+        localTable: l.localTable,
+        localId: l.localId,
+        canonical: l.canonical,
+        lastPushedAt: l.lastPushedAt,
+        lastPulledAt: l.lastPulledAt,
+        syncError: l.syncError,
+        updatedAt: l.updatedAt,
+      })),
+    });
+  }));
+
   apiRouter.post('/auth/atproto/claim/cancel', requireAuth, limiter, asyncHandler(async (req, res) => {
     if (!atproto.atprotoEnabled()) {
       sendError(res, new ErrorWithStatus('ATProto integration is not enabled', 404));

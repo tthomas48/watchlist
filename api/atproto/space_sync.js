@@ -5,6 +5,10 @@ const settingsMapper = require('./records/settingsMapper');
 const streamingPrefsMapper = require('./records/streamingPrefsMapper');
 const moodMapMapper = require('./records/moodMapMapper');
 const listPrefsMapper = require('./records/listPrefsMapper');
+const trackingListMapper = require('./records/trackingListMapper');
+const trackingListItemMapper = require('./records/trackingListItemMapper');
+const publicRepo = require('./public_repo');
+const { tid } = require('./tid');
 const {
   openLibrarySpace,
   SPACE_TYPE,
@@ -552,6 +556,417 @@ async function ensureListPrefsProjection({ accountId, list, models }) {
   });
 }
 
+async function findRecordLink(models, where) {
+  if (!models?.AtRecordLink) return null;
+  return models.AtRecordLink.findOne({ where });
+}
+
+async function deleteRecordLink(models, where) {
+  if (!models?.AtRecordLink) return 0;
+  return models.AtRecordLink.destroy({ where });
+}
+
+async function publishPublicListRecord({
+  session, did, list, existingLink,
+}) {
+  const record = trackingListMapper.toRecord(list, {
+    collection: trackingListMapper.PUBLIC_COLLECTION,
+    listType: 'default',
+  });
+  const repo = did;
+  if (existingLink?.rkey) {
+    const res = await publicRepo.putRecord(session, {
+      repo,
+      collection: trackingListMapper.PUBLIC_COLLECTION,
+      rkey: existingLink.rkey,
+      record,
+    });
+    return {
+      uri: res?.uri || existingLink.uri,
+      cid: res?.cid || null,
+      rkey: existingLink.rkey,
+      record,
+    };
+  }
+  const rkey = tid();
+  const res = await publicRepo.createRecord(session, {
+    repo,
+    collection: trackingListMapper.PUBLIC_COLLECTION,
+    rkey,
+    record,
+  });
+  return {
+    uri: res?.uri,
+    cid: res?.cid || null,
+    rkey,
+    record,
+  };
+}
+
+async function deletePublicListRecord({ session, did, link }) {
+  if (!link?.rkey) return { deleted: false, reason: 'no-link' };
+  try {
+    await publicRepo.deleteRecord(session, {
+      repo: did,
+      collection: trackingListMapper.PUBLIC_COLLECTION,
+      rkey: link.rkey,
+    });
+    return { deleted: true };
+  } catch (e) {
+    if (isNotFoundError(e)) return { deleted: true, reason: 'already-missing' };
+    throw e;
+  }
+}
+
+async function syncListItems({ accountId, list, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  if (!list?.id) throw new Error('list is required for space sync');
+  const session = await getSessionForAccount(accountId);
+  const { space } = await openLibrarySpace(session);
+  const watchables = await models.Watchable.findAll({ where: { list_id: list.id } });
+  const results = [];
+  for (let i = 0; i < watchables.length; i += 1) {
+    const watchable = watchables[i];
+    // eslint-disable-next-line no-await-in-loop, no-use-before-define
+    results.push(await syncWatchableRecord({
+      accountId, list, watchable, models, session, space,
+    }));
+  }
+  return { ok: true, count: results.length };
+}
+
+async function syncListRecord({ accountId, list, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  if (!list?.id) throw new Error('list is required for space sync');
+
+  const session = await getSessionForAccount(accountId);
+  const { did } = session;
+  const { space } = await openLibrarySpace(session);
+
+  const publicWhere = {
+    location: 'public',
+    collection: trackingListMapper.PUBLIC_COLLECTION,
+    localTable: 'Lists',
+    localId: String(list.id),
+  };
+  const spaceWhere = {
+    location: 'space',
+    collection: trackingListMapper.SPACE_COLLECTION,
+    localTable: 'Lists',
+    localId: String(list.id),
+  };
+
+  let publicResult = null;
+  if (list.share_on_popfeed) {
+    const existingPublic = await findRecordLink(models, publicWhere);
+    const published = await publishPublicListRecord({
+      session, did, list, existingLink: existingPublic,
+    });
+    publicResult = published;
+    await upsertRecordLink(models, {
+      ...publicWhere,
+      authorityDid: did,
+      spaceType: null,
+      rkey: published.rkey,
+      uri: published.uri,
+      cid: published.cid,
+      rev: null,
+      canonical: true,
+      lastPushedAt: new Date(),
+      syncError: null,
+    });
+    if (list.public_list_uri !== published.uri) {
+      list.public_list_uri = published.uri;
+      await list.save();
+    }
+  } else {
+    const existingPublic = await findRecordLink(models, publicWhere);
+    if (existingPublic) {
+      await deletePublicListRecord({ session, did, link: existingPublic });
+      await deleteRecordLink(models, publicWhere);
+    }
+    if (list.public_list_uri) {
+      list.public_list_uri = null;
+      await list.save();
+    }
+  }
+
+  // Mirror/maintain private space tracking record (public->space when shared).
+  const spaceRecord = trackingListMapper.toRecord(list, {
+    collection: trackingListMapper.SPACE_COLLECTION,
+    listType: list.share_on_popfeed ? 'default' : (list.list_type || 'default'),
+  });
+  const spaceRkey = trackingListMapper.rkeyForLocalListId(list.id);
+  const res = await putRecord(space, trackingListMapper.SPACE_COLLECTION, spaceRkey, spaceRecord);
+  const spaceUri = res?.body?.uri || spaceRecordUri(
+    did,
+    trackingListMapper.SPACE_COLLECTION,
+    spaceRkey,
+  );
+  await upsertRecordLink(models, {
+    ...spaceWhere,
+    authorityDid: did,
+    spaceType: SPACE_TYPE,
+    rkey: spaceRkey,
+    uri: spaceUri,
+    cid: res?.body?.cid || null,
+    rev: res?.body?.rev || null,
+    canonical: !list.share_on_popfeed,
+    lastPushedAt: new Date(),
+    syncError: null,
+  });
+
+  // Sync list items (publish/mirror when shared; delete public copies when unshared).
+  await syncListItems({ accountId, list, models });
+
+  // Keep listPrefs in sync too.
+  await syncListPrefs({ accountId, list, models });
+
+  return {
+    ok: true,
+    listId: list.id,
+    shared: Boolean(list.share_on_popfeed),
+    public: publicResult,
+    space: { uri: spaceUri, rkey: spaceRkey },
+  };
+}
+
+async function publishPublicListItemRecord({
+  session, did, list, watchable, existingLink,
+}) {
+  const record = trackingListItemMapper.toRecord(watchable, {
+    collection: trackingListItemMapper.PUBLIC_COLLECTION,
+    listUri: list.public_list_uri || '',
+    listType: 'default',
+  });
+  const repo = did;
+  if (existingLink?.rkey) {
+    const res = await publicRepo.putRecord(session, {
+      repo,
+      collection: trackingListItemMapper.PUBLIC_COLLECTION,
+      rkey: existingLink.rkey,
+      record,
+    });
+    return {
+      uri: res?.uri || existingLink.uri, cid: res?.cid || null, rkey: existingLink.rkey, record,
+    };
+  }
+  const rkey = tid();
+  const res = await publicRepo.createRecord(session, {
+    repo,
+    collection: trackingListItemMapper.PUBLIC_COLLECTION,
+    rkey,
+    record,
+  });
+  return {
+    uri: res?.uri, cid: res?.cid || null, rkey, record,
+  };
+}
+
+async function deletePublicListItemRecord({ session, did, link }) {
+  if (!link?.rkey) return { deleted: false, reason: 'no-link' };
+  try {
+    await publicRepo.deleteRecord(session, {
+      repo: did,
+      collection: trackingListItemMapper.PUBLIC_COLLECTION,
+      rkey: link.rkey,
+    });
+    return { deleted: true };
+  } catch (e) {
+    if (isNotFoundError(e)) return { deleted: true, reason: 'already-missing' };
+    throw e;
+  }
+}
+
+async function syncWatchableRecord({
+  accountId, list, watchable, models, session: existingSession, space: existingSpace,
+}) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  if (!list?.id || !watchable?.id) throw new Error('list and watchable are required');
+
+  const session = existingSession || await getSessionForAccount(accountId);
+  const { did } = session;
+  const space = existingSpace || (await openLibrarySpace(session)).space;
+
+  const publicWhere = {
+    location: 'public',
+    collection: trackingListItemMapper.PUBLIC_COLLECTION,
+    localTable: 'Watchables',
+    localId: String(watchable.id),
+  };
+  const spaceWhere = {
+    location: 'space',
+    collection: trackingListItemMapper.SPACE_COLLECTION,
+    localTable: 'Watchables',
+    localId: String(watchable.id),
+  };
+  const spaceRkey = trackingListItemMapper.rkeyForWatchableId(watchable.id);
+  const spaceListUri = spaceRecordUri(
+    did,
+    trackingListMapper.SPACE_COLLECTION,
+    trackingListMapper.rkeyForLocalListId(list.id),
+  );
+
+  let publicResult = null;
+  if (list.share_on_popfeed && list.public_list_uri) {
+    const existingPublic = await findRecordLink(models, publicWhere);
+    const published = await publishPublicListItemRecord({
+      session, did, list, watchable, existingLink: existingPublic,
+    });
+    publicResult = published;
+    await upsertRecordLink(models, {
+      ...publicWhere,
+      authorityDid: did,
+      spaceType: null,
+      rkey: published.rkey,
+      uri: published.uri,
+      cid: published.cid,
+      rev: null,
+      canonical: true,
+      lastPushedAt: new Date(),
+      syncError: null,
+    });
+  } else {
+    const existingPublic = await findRecordLink(models, publicWhere);
+    if (existingPublic) {
+      await deletePublicListItemRecord({ session, did, link: existingPublic });
+      await deleteRecordLink(models, publicWhere);
+    }
+  }
+
+  const spaceRecord = trackingListItemMapper.toRecord(watchable, {
+    collection: trackingListItemMapper.SPACE_COLLECTION,
+    listUri: list.share_on_popfeed ? (list.public_list_uri || spaceListUri) : spaceListUri,
+    listType: list.share_on_popfeed ? 'default' : 'default',
+  });
+  const res = await putRecord(
+    space,
+    trackingListItemMapper.SPACE_COLLECTION,
+    spaceRkey,
+    spaceRecord,
+  );
+  const spaceUri = res?.body?.uri || spaceRecordUri(
+    did,
+    trackingListItemMapper.SPACE_COLLECTION,
+    spaceRkey,
+  );
+  await upsertRecordLink(models, {
+    ...spaceWhere,
+    authorityDid: did,
+    spaceType: SPACE_TYPE,
+    rkey: spaceRkey,
+    uri: spaceUri,
+    cid: res?.body?.cid || null,
+    rev: res?.body?.rev || null,
+    canonical: !list.share_on_popfeed,
+    lastPushedAt: new Date(),
+    syncError: null,
+  });
+
+  return {
+    ok: true,
+    watchableId: watchable.id,
+    public: publicResult,
+    space: { uri: spaceUri, rkey: spaceRkey },
+  };
+}
+
+async function deleteWatchableRecord({ accountId, watchableId, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  const session = await getSessionForAccount(accountId);
+  const { did } = session;
+  const { space } = await openLibrarySpace(session);
+
+  const publicWhere = {
+    location: 'public',
+    collection: trackingListItemMapper.PUBLIC_COLLECTION,
+    localTable: 'Watchables',
+    localId: String(watchableId),
+  };
+  const spaceWhere = {
+    location: 'space',
+    collection: trackingListItemMapper.SPACE_COLLECTION,
+    localTable: 'Watchables',
+    localId: String(watchableId),
+  };
+
+  const publicLink = await findRecordLink(models, publicWhere);
+  if (publicLink) {
+    await deletePublicListItemRecord({ session, did, link: publicLink });
+    await deleteRecordLink(models, publicWhere);
+  }
+
+  const spaceRkey = trackingListItemMapper.rkeyForWatchableId(watchableId);
+  try {
+    // delete space record via public_repo-style XRPC is not available; use space.delete if present.
+    if (typeof space.delete === 'function') {
+      await space.delete(trackingListItemMapper.SPACE_COLLECTION, { rkey: spaceRkey });
+    }
+  } catch (e) {
+    if (!isNotFoundError(e)) throw e;
+  }
+  await deleteRecordLink(models, spaceWhere);
+  return { ok: true, watchableId };
+}
+
+async function deleteListRecord({ accountId, listId, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  const session = await getSessionForAccount(accountId);
+  const { did } = session;
+  const { space } = await openLibrarySpace(session);
+
+  const publicWhere = {
+    location: 'public',
+    collection: trackingListMapper.PUBLIC_COLLECTION,
+    localTable: 'Lists',
+    localId: String(listId),
+  };
+  const spaceWhere = {
+    location: 'space',
+    collection: trackingListMapper.SPACE_COLLECTION,
+    localTable: 'Lists',
+    localId: String(listId),
+  };
+  const prefsWhere = {
+    location: 'space',
+    collection: listPrefsMapper.COLLECTION,
+    localTable: 'Lists',
+    localId: String(listId),
+  };
+
+  const publicLink = await findRecordLink(models, publicWhere);
+  if (publicLink) {
+    await deletePublicListRecord({ session, did, link: publicLink });
+    await deleteRecordLink(models, publicWhere);
+  }
+
+  const spaceRkey = trackingListMapper.rkeyForLocalListId(listId);
+  try {
+    if (typeof space.delete === 'function') {
+      await space.delete(trackingListMapper.SPACE_COLLECTION, { rkey: spaceRkey });
+    }
+  } catch (e) {
+    if (!isNotFoundError(e)) throw e;
+  }
+  await deleteRecordLink(models, spaceWhere);
+
+  const prefsRkey = listPrefsMapper.rkeyForLocalListId(listId);
+  try {
+    if (typeof space.delete === 'function') {
+      await space.delete(listPrefsMapper.COLLECTION, { rkey: prefsRkey });
+    }
+  } catch (e) {
+    if (!isNotFoundError(e)) throw e;
+  }
+  await deleteRecordLink(models, prefsWhere);
+  return { ok: true, listId };
+}
+
 module.exports = {
   SPACE_TYPE,
   SPACE_SKEY,
@@ -567,4 +982,9 @@ module.exports = {
   ensureMoodMapProjection,
   syncListPrefs,
   ensureListPrefsProjection,
+  syncListRecord,
+  syncWatchableRecord,
+  deleteWatchableRecord,
+  syncListItems,
+  deleteListRecord,
 };

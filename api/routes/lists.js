@@ -103,7 +103,7 @@ function mountListRoutes(apiRouter, deps) {
       share_on_popfeed: Boolean(req.body?.shareOnPopfeed),
     });
     if (spaceSync.spacesEnabled()) {
-      await spaceSync.syncListPrefs({ accountId: req.account.id, list, models: req.models });
+      await spaceSync.syncListRecord({ accountId: req.account.id, list, models: req.models });
     }
     res.status(201).json(list);
   }));
@@ -141,7 +141,11 @@ function mountListRoutes(apiRouter, deps) {
     }
     const saved = await list.update(updates);
     if (spaceSync.spacesEnabled()) {
-      await spaceSync.syncListPrefs({ accountId: req.account.id, list: saved, models: req.models });
+      await spaceSync.syncListRecord({
+        accountId: req.account.id,
+        list: saved,
+        models: req.models,
+      });
     }
     res.json(saved);
   }));
@@ -157,6 +161,7 @@ function mountListRoutes(apiRouter, deps) {
     // index lives on the control plane — a different connection).
     const cancelledCodes = [];
     let deletedWatchables = 0;
+    let deletedWatchableIds = [];
     let cancelledSessions = 0;
     // One transaction: a crash or concurrent add mid-sequence must not
     // leave a half-deleted list (and the Episodes table has no FK, so
@@ -169,6 +174,7 @@ function mountListRoutes(apiRouter, deps) {
       });
       const watchableIds = watchables.map((w) => w.id);
       deletedWatchables = watchableIds.length;
+      deletedWatchableIds = watchableIds;
       if (watchableIds.length > 0) {
         await req.models.Episode.destroy({
           where: { watchable_id: watchableIds },
@@ -202,6 +208,22 @@ function mountListRoutes(apiRouter, deps) {
     for (let i = 0; i < cancelledCodes.length; i += 1) {
       // eslint-disable-next-line no-await-in-loop
       await metaModels.VoteCodeIndex.destroy({ where: { code: cancelledCodes[i] } });
+    }
+
+    if (spaceSync.spacesEnabled()) {
+      for (let i = 0; i < deletedWatchableIds.length; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await spaceSync.deleteWatchableRecord({
+          accountId: req.account.id,
+          watchableId: deletedWatchableIds[i],
+          models: req.models,
+        });
+      }
+      await spaceSync.deleteListRecord({
+        accountId: req.account.id,
+        listId: id,
+        models: req.models,
+      });
     }
     debug(`deleted list ${id} (${deletedWatchables} watchables, ${cancelledSessions} vote sessions cancelled)`);
     res.status(204).send();
@@ -306,6 +328,16 @@ function mountListRoutes(apiRouter, deps) {
       where: { id: watchable.id },
       include: [recommendersInclude(req.models)],
     });
+
+    if (spaceSync.spacesEnabled()) {
+      await spaceSync.syncWatchableRecord({
+        accountId: req.account.id,
+        list,
+        watchable: withPeople || watchable,
+        models: req.models,
+      });
+    }
+
     res.status(201).json(watchableToBrowseJson(withPeople));
   }));
 
