@@ -3,6 +3,8 @@ const {
   spaceRef,
   syncSettings,
   syncStreamingPrefs,
+  ensureSettingsProjection,
+  ensureStreamingPrefsProjection,
   SPACE_TYPE,
 } = require('./space_sync');
 
@@ -35,5 +37,15 @@ describe('space_sync', () => {
   test('syncStreamingPrefs is no-op when disabled', async () => {
     delete process.env.ATPROTO_SPACES_ENABLED;
     await expect(syncStreamingPrefs({ row: { country: 'us' } })).resolves.toEqual({ skipped: true, reason: 'spaces-disabled' });
+  });
+
+  test('ensureSettingsProjection is no-op when disabled', async () => {
+    delete process.env.ATPROTO_SPACES_ENABLED;
+    await expect(ensureSettingsProjection({ accountId: 1, models: {} })).resolves.toEqual({ skipped: true, reason: 'spaces-disabled' });
+  });
+
+  test('ensureStreamingPrefsProjection is no-op when disabled', async () => {
+    delete process.env.ATPROTO_SPACES_ENABLED;
+    await expect(ensureStreamingPrefsProjection({ accountId: 1, models: {} })).resolves.toEqual({ skipped: true, reason: 'spaces-disabled' });
   });
 });

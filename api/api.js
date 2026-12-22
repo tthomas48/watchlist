@@ -430,8 +430,22 @@ class Api {
       }
     });
     apiRouter.get('/settings', this.authProvider.requireLogin, async (req, res) => {
-      const settings = await req.models.Settings.findOne();
-      res.json(settings);
+      try {
+        if (spaceSync.spacesEnabled()) {
+          const synced = await spaceSync.ensureSettingsProjection({
+            accountId: req.account.id,
+            models: req.models,
+          });
+          if (synced?.row) {
+            res.json(synced.row);
+            return;
+          }
+        }
+        const settings = await req.models.Settings.findOne();
+        res.json(settings);
+      } catch (e) {
+        this.handleError(res, e);
+      }
     });
 
     apiRouter.post('/settings', this.authProvider.requireLogin, async (req, res) => {
@@ -449,7 +463,7 @@ class Api {
       const saved = await settings.save();
       await this.receivers.updateForAccount(req.account.id, req.tenant.models, saved);
       // S3 space sync (no-op when ATPROTO_SPACES_ENABLED is not true).
-      await spaceSync.syncSettings({ accountId: req.account.id, row: saved });
+      await spaceSync.syncSettings({ accountId: req.account.id, row: saved, models: req.models });
       res.json(saved);
     });
 
@@ -709,6 +723,16 @@ class Api {
 
     apiRouter.get('/streaming/access', this.authProvider.requireLogin, async (req, res) => {
       try {
+        if (spaceSync.spacesEnabled()) {
+          const synced = await spaceSync.ensureStreamingPrefsProjection({
+            accountId: req.account.id,
+            models: req.models,
+          });
+          if (synced?.row) {
+            res.json(parseAccessResponse(synced.row));
+            return;
+          }
+        }
         const row = await getOrCreateUserStreamingAccess(req.models);
         res.json(parseAccessResponse(row));
       } catch (e) {
@@ -726,7 +750,11 @@ class Api {
         row.receiversEnabled = serialized.receiversEnabled;
         await row.save();
         // S3 space sync (no-op when ATPROTO_SPACES_ENABLED is not true).
-        await spaceSync.syncStreamingPrefs({ accountId: req.account.id, row });
+        await spaceSync.syncStreamingPrefs({
+          accountId: req.account.id,
+          row,
+          models: req.models,
+        });
         res.json(parseAccessResponse(row));
       } catch (e) {
         this.handleError(res, e);

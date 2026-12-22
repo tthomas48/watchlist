@@ -5,6 +5,8 @@ const SPACE_SKEY = 'self';
 
 const SETTINGS_COLLECTION = 'app.creditsroll.settings';
 const STREAMING_PREFS_COLLECTION = 'app.creditsroll.streamingPrefs';
+const MOOD_MAP_COLLECTION = 'app.creditsroll.moodMap';
+const LIST_PREFS_COLLECTION = 'app.creditsroll.listPrefs';
 
 let spaceRefModPromise;
 async function getSpaceRef() {
@@ -27,6 +29,8 @@ function librarySpaceSchema() {
     collections: [
       { $type: SETTINGS_COLLECTION },
       { $type: STREAMING_PREFS_COLLECTION },
+      { $type: MOOD_MAP_COLLECTION },
+      { $type: LIST_PREFS_COLLECTION },
     ],
     spaceRefFor(authority, skey = SPACE_SKEY) {
       const actual = skey == null ? SPACE_SKEY : String(skey);
@@ -85,6 +89,8 @@ module.exports = {
   SPACE_SKEY,
   SETTINGS_COLLECTION,
   STREAMING_PREFS_COLLECTION,
+  MOOD_MAP_COLLECTION,
+  LIST_PREFS_COLLECTION,
   librarySpaceSchema,
   librarySpaceRef,
   openLibrarySpace,
