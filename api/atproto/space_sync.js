@@ -5,6 +5,8 @@ const settingsMapper = require('./records/settingsMapper');
 const streamingPrefsMapper = require('./records/streamingPrefsMapper');
 const moodMapMapper = require('./records/moodMapMapper');
 const listPrefsMapper = require('./records/listPrefsMapper');
+const personMapper = require('./records/personMapper');
+const recommendationMapper = require('./records/recommendationMapper');
 const trackingListMapper = require('./records/trackingListMapper');
 const trackingListItemMapper = require('./records/trackingListItemMapper');
 const trackingLogMapper = require('./records/trackingLogMapper');
@@ -1189,6 +1191,54 @@ async function moveWatchableToList({
   };
 }
 
+async function syncPerson({ accountId, person, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId || !person?.id) throw new Error('accountId and person are required');
+  return withLibrarySpace(accountId, async ({ space, authorityDid }) => {
+    const rkey = personMapper.rkeyForPersonId(person.id);
+    const record = personMapper.toRecord(person);
+    const res = await putRecord(space, personMapper.COLLECTION, rkey, record);
+    const uri = res?.body?.uri || spaceRecordUri(authorityDid, personMapper.COLLECTION, rkey);
+    await upsertRecordLink(models, {
+      location: 'space', authorityDid, spaceType: SPACE_TYPE, collection: personMapper.COLLECTION, rkey, uri, cid: res?.body?.cid || null, rev: res?.body?.rev || null, localTable: 'People', localId: person.id, canonical: false, lastPushedAt: new Date(), syncError: null,
+    });
+    return { ok: true, uri, rkey };
+  });
+}
+
+async function deletePersonRecord({ accountId, personId, models }) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  const { space } = await getSpaceContext(accountId);
+  const rkey = personMapper.rkeyForPersonId(personId);
+  try { if (typeof space.delete === 'function') await space.delete(personMapper.COLLECTION, { rkey }); } catch (e) { if (!isNotFoundError(e)) throw e; }
+  await deleteRecordLink(models, {
+    location: 'space', collection: personMapper.COLLECTION, rkey, localTable: 'People', localId: String(personId),
+  });
+  return { ok: true };
+}
+
+async function syncWatchableRecommendations({
+  accountId, watchableId, personIds, models,
+}) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  const { space, authorityDid } = await getSpaceContext(accountId);
+  const watchableUri = spaceRecordUri(authorityDid, trackingListItemMapper.SPACE_COLLECTION, trackingListItemMapper.rkeyForWatchableId(watchableId));
+  const ids = Array.isArray(personIds) ? personIds : [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const personId = ids[i];
+    const rkey = recommendationMapper.rkeyFor(watchableId, personId);
+    const record = recommendationMapper.toRecord({ watchableId, personId, watchableUri });
+    // eslint-disable-next-line no-await-in-loop
+    const res = await putRecord(space, recommendationMapper.COLLECTION, rkey, record);
+    const uri = res?.body?.uri || spaceRecordUri(authorityDid, recommendationMapper.COLLECTION, rkey);
+    // eslint-disable-next-line no-await-in-loop
+    await upsertRecordLink(models, {
+      location: 'space', authorityDid, spaceType: SPACE_TYPE, collection: recommendationMapper.COLLECTION, rkey, uri, cid: res?.body?.cid || null, rev: res?.body?.rev || null, localTable: 'WatchablePeople', localId: `${watchableId}:${personId}`, canonical: false, lastPushedAt: new Date(), syncError: null,
+    });
+  }
+  return { ok: true, count: ids.length };
+}
+
 module.exports = {
   SPACE_TYPE,
   SPACE_SKEY,
@@ -1212,4 +1262,7 @@ module.exports = {
   syncWatchableLogRecord,
   deleteWatchableLogRecord,
   moveWatchableToList,
+  syncPerson,
+  deletePersonRecord,
+  syncWatchableRecommendations,
 };

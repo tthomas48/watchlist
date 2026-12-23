@@ -3,6 +3,7 @@ const path = require('path');
 const { pipeline } = require('stream/promises');
 const multer = require('multer');
 const { asyncHandler, sendError } = require('../route_helpers');
+const spaceSync = require('../atproto/space_sync');
 const {
   MAX_AVATAR_BYTES,
   listPeople,
@@ -40,6 +41,7 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
           name: body.name,
           avatarUrl: body.avatarUrl,
         });
+        if (spaceSync.spacesEnabled()) await spaceSync.syncPerson({ accountId: req.account.id, person, models: req.models });
         res.status(201).json(person);
       } catch (e) {
         if (e.status) {
@@ -65,6 +67,7 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
           res.status(404).json({ message: 'not found' });
           return;
         }
+        if (spaceSync.spacesEnabled()) await spaceSync.syncPerson({ accountId: req.account.id, person, models: req.models });
         res.json(person);
       } catch (e) {
         if (e.status) {
@@ -80,11 +83,13 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
     '/people/:id',
     requireLogin,
     asyncHandler(async (req, res) => {
-      const deleted = await deletePerson(req.models, req.account.id, req.params.id);
+      const personId = req.params.id;
+      const deleted = await deletePerson(req.models, req.account.id, personId);
       if (!deleted) {
         res.status(404).json({ message: 'not found' });
         return;
       }
+      if (spaceSync.spacesEnabled()) await spaceSync.deletePersonRecord({ accountId: req.account.id, personId, models: req.models });
       res.status(204).send();
     }),
   );

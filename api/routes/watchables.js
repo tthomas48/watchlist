@@ -33,6 +33,11 @@ function mountWatchableRoutes(apiRouter, deps) {
       await watchable.save();
       if (personIds !== undefined) {
         await setWatchablePeople(req.models, watchable.id, personIds);
+        if (spaceSync.spacesEnabled()) {
+          await spaceSync.syncWatchableRecommendations({
+            accountId: req.account.id, watchableId: watchable.id, personIds, models: req.models,
+          });
+        }
       }
       const withPeople = await req.models.Watchable.findOne({
         where: { id: watchable.id },
@@ -161,6 +166,11 @@ function mountWatchableRoutes(apiRouter, deps) {
           watchable.id,
           watchableUpdate.personIds,
         );
+        if (spaceSync.spacesEnabled()) {
+          await spaceSync.syncWatchableRecommendations({
+            accountId: req.account.id, watchableId: watchable.id, personIds: watchableUpdate.personIds, models: req.models,
+          });
+        }
       }
       if (
         Object.prototype.hasOwnProperty.call(watchableUpdate, 'webUrl')
