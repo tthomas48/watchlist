@@ -251,6 +251,37 @@ function mountWatchableRoutes(apiRouter, deps) {
       handleError(res, e);
     }
   });
+  apiRouter.post('/watchables/:id/move', authProvider.requireLogin, async (req, res) => {
+    try {
+      const watchableId = Number(req.params.id);
+      const toListId = Number(req.body?.listId);
+      if (!Number.isFinite(toListId) || toListId < 1) {
+        res.status(400).json({ message: 'listId is required' });
+        return;
+      }
+      if (spaceSync.spacesEnabled()) {
+        const out = await spaceSync.moveWatchableToList({
+          accountId: req.account.id,
+          watchableId,
+          toListId,
+          models: req.models,
+        });
+        res.json(out);
+        return;
+      }
+      const watchable = await req.models.Watchable.findByPk(watchableId);
+      const toList = await req.models.List.findByPk(toListId);
+      if (!watchable || !toList) {
+        res.status(404).json({ message: 'not found' });
+        return;
+      }
+      watchable.list_id = toList.id;
+      await watchable.save();
+      res.json({ ok: true, moved: true, toListId: toList.id });
+    } catch (e) {
+      handleError(res, e);
+    }
+  });
 }
 
 module.exports = mountWatchableRoutes;

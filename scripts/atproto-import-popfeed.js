@@ -30,11 +30,9 @@ function parseArgs(argv) {
   const out = { dryRun: true, apply: false };
   for (let i = 2; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--account-id') { i += 1; out.accountId = Number(argv[i]); }
-    else if (arg.startsWith('--account-id=')) out.accountId = Number(arg.split('=')[1]);
+    if (arg === '--account-id') { i += 1; out.accountId = Number(argv[i]); } else if (arg.startsWith('--account-id=')) out.accountId = Number(arg.split('=')[1]);
     else if (arg === '--dry-run') out.dryRun = true;
-    else if (arg === '--apply') { out.apply = true; out.dryRun = false; }
-    else { console.error(`unknown argument: ${arg}`); process.exit(2); }
+    else if (arg === '--apply') { out.apply = true; out.dryRun = false; } else { console.error(`unknown argument: ${arg}`); process.exit(2); }
   }
   return out;
 }
@@ -44,7 +42,9 @@ async function listAll(session, repo, collection) {
   let cursor;
   do {
     // eslint-disable-next-line no-await-in-loop
-    const res = await publicRepo.listRecords(session, { repo, collection, limit: 100, cursor });
+    const res = await publicRepo.listRecords(session, {
+      repo, collection, limit: 100, cursor,
+    });
     (res.records || []).forEach((r) => out.push(r));
     cursor = res.cursor;
   } while (cursor);
@@ -64,7 +64,11 @@ async function upsertLink(models, where, fields) {
 }
 
 async function findListByUriLink(models, uri) {
-  const link = await models.AtRecordLink.findOne({ where: { location: 'public', collection: trackingListMapper.PUBLIC_COLLECTION, uri, localTable: 'Lists' } });
+  const link = await models.AtRecordLink.findOne({
+    where: {
+      location: 'public', collection: trackingListMapper.PUBLIC_COLLECTION, uri, localTable: 'Lists',
+    },
+  });
   if (!link?.localId) return null;
   return models.List.findByPk(Number(link.localId));
 }
@@ -90,7 +94,18 @@ async function main() {
   const { models } = await tenantManager.forAccount(accountId);
   const { space } = await openLibrarySpace(session);
 
-  const report = { dryRun, lists: { seen: 0, created: 0, matched: 0 }, items: { seen: 0, created: 0, matched: 0, unmatchedList: 0 }, logs: { seen: 0, matched: 0 } };
+  const report = {
+    dryRun,
+    lists: {
+      seen: 0, created: 0, matched: 0, conflicts: [],
+    },
+    items: {
+      seen: 0, created: 0, matched: 0, unmatchedList: 0, conflicts: [],
+    },
+    logs: {
+      seen: 0, matched: 0, updated: 0, unmatched: 0,
+    },
+  };
 
   const lists = await listAll(session, did, trackingListMapper.PUBLIC_COLLECTION);
   report.lists.seen = lists.length;
@@ -101,17 +116,25 @@ async function main() {
     const listType = String(value.listType || 'default');
     let local = await findListByUriLink(models, rec.uri);
     if (!local) {
-      local = await models.List.findOne({ where: { name } });
+      const byName = await models.List.findAll({ where: { name } });
+      if (byName.length === 1) local = byName[0];
+      else if (byName.length > 1) report.lists.conflicts.push({ uri: rec.uri, name, reason: 'multiple-local-lists-same-name' });
     }
     if (local) report.lists.matched += 1;
-    else {
+    else if (!report.lists.conflicts.find((c) => c.uri === rec.uri)) {
       report.lists.created += 1;
       if (!dryRun) {
-        local = await models.List.create({ name, description: value.description || null, share_on_popfeed: true, public_list_uri: rec.uri });
+        local = await models.List.create({
+          name, description: value.description || null, share_on_popfeed: true, public_list_uri: rec.uri,
+        });
       }
     }
     if (!dryRun && local) {
-      await upsertLink(models, { location: 'public', collection: trackingListMapper.PUBLIC_COLLECTION, rkey, localTable: 'Lists', localId: String(local.id) }, { authorityDid: did, spaceType: null, uri: rec.uri, cid: rec.cid || null, rev: null, canonical: true, lastPulledAt: new Date(), syncError: null });
+      await upsertLink(models, {
+        location: 'public', collection: trackingListMapper.PUBLIC_COLLECTION, rkey, localTable: 'Lists', localId: String(local.id),
+      }, {
+        authorityDid: did, spaceType: null, uri: rec.uri, cid: rec.cid || null, rev: null, canonical: true, lastPulledAt: new Date(), syncError: null,
+      });
       await space.putRecord({ $type: trackingListMapper.SPACE_COLLECTION, ...value, listType }, `pub-${rkey}`);
     }
   }
@@ -131,12 +154,28 @@ async function main() {
     if (!localList) { report.items.unmatchedList += 1; continue; }
 
     let local = null;
-    if (tmdbId) local = await models.Watchable.findOne({ where: { tmdb_id: tmdbId, media_type: mediaType } });
-    if (!local && imdbId) local = await models.Watchable.findOne({ where: { imdb_id: imdbId, media_type: mediaType } });
-    if (!local && title) local = await models.Watchable.findOne({ where: { title, list_id: localList.id, media_type: mediaType } });
+    const tmdbMatches = tmdbId ? await models.Watchable.findAll({ where: { tmdb_id: tmdbId, media_type: mediaType } }) : [];
+    const imdbMatches = (!tmdbId && imdbId) ? await models.Watchable.findAll({ where: { imdb_id: imdbId, media_type: mediaType } }) : [];
+    if (tmdbMatches.length === 1) local = tmdbMatches[0];
+    else if (tmdbMatches.length > 1) {
+      report.items.conflicts.push({
+        uri: rec.uri, title, reason: 'multiple-tmdb-matches', tmdbId,
+      });
+    }
+    if (!local && imdbMatches.length === 1) local = imdbMatches[0];
+    else if (!local && imdbMatches.length > 1) {
+      report.items.conflicts.push({
+        uri: rec.uri, title, reason: 'multiple-imdb-matches', imdbId,
+      });
+    }
+    if (!local && !tmdbId && !imdbId && title) {
+      const titleMatches = await models.Watchable.findAll({ where: { title, list_id: localList.id, media_type: mediaType } });
+      if (titleMatches.length === 1) local = titleMatches[0];
+      else if (titleMatches.length > 1) report.items.conflicts.push({ uri: rec.uri, title, reason: 'multiple-title-matches' });
+    }
 
     if (local) report.items.matched += 1;
-    else {
+    else if (!report.items.conflicts.find((c) => c.uri === rec.uri)) {
       report.items.created += 1;
       if (!dryRun) {
         local = await models.Watchable.create({
@@ -145,13 +184,20 @@ async function main() {
           media_type: mediaType,
           tmdb_id: tmdbId,
           imdb_id: imdbId,
+          year: value.releaseDate ? Number(String(value.releaseDate).slice(0, 4)) || null : null,
+          genres: Array.isArray(value.genres) ? value.genres : null,
+          image: value.posterUrl || null,
           added_at: value.addedAt ? new Date(value.addedAt) : new Date(),
         });
       }
     }
 
     if (!dryRun && local) {
-      await upsertLink(models, { location: 'public', collection: trackingListItemMapper.PUBLIC_COLLECTION, rkey, localTable: 'Watchables', localId: String(local.id) }, { authorityDid: did, spaceType: null, uri: rec.uri, cid: rec.cid || null, rev: null, canonical: true, lastPulledAt: new Date(), syncError: null });
+      await upsertLink(models, {
+        location: 'public', collection: trackingListItemMapper.PUBLIC_COLLECTION, rkey, localTable: 'Watchables', localId: String(local.id),
+      }, {
+        authorityDid: did, spaceType: null, uri: rec.uri, cid: rec.cid || null, rev: null, canonical: true, lastPulledAt: new Date(), syncError: null,
+      });
       await space.putRecord({ $type: trackingListItemMapper.SPACE_COLLECTION, ...value }, `pub-${rkey}`);
     }
   }
@@ -172,10 +218,17 @@ async function main() {
       if (!dryRun && !local.last_played && value.experiencedOn) {
         local.last_played = new Date(`${value.experiencedOn}T00:00:00Z`);
         await local.save();
+        report.logs.updated += 1;
       }
+    } else {
+      report.logs.unmatched += 1;
     }
     if (!dryRun) {
-      await upsertLink(models, { location: 'public', collection: trackingLogMapper.PUBLIC_COLLECTION, rkey, localTable: 'Watchables', localId: local ? String(local.id) : null }, { authorityDid: did, spaceType: null, uri: rec.uri, cid: rec.cid || null, rev: null, canonical: true, lastPulledAt: new Date(), syncError: null });
+      await upsertLink(models, {
+        location: 'public', collection: trackingLogMapper.PUBLIC_COLLECTION, rkey, localTable: 'Watchables', localId: local ? String(local.id) : null,
+      }, {
+        authorityDid: did, spaceType: null, uri: rec.uri, cid: rec.cid || null, rev: null, canonical: true, lastPulledAt: new Date(), syncError: null,
+      });
       await space.putRecord({ $type: trackingLogMapper.SPACE_COLLECTION, ...value }, `pub-${rkey}`);
     }
   }

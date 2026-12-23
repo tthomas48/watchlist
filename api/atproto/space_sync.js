@@ -99,7 +99,6 @@ function isNotFoundError(e) {
   return code.includes('NotFound') || msg.includes('NotFound');
 }
 
-
 async function getRecord(space, collection, rkey) {
   try {
     const res = await space.getRecord(collection, rkey);
@@ -1167,6 +1166,29 @@ async function deleteListRecord({ accountId, listId, models }) {
   return { ok: true, listId };
 }
 
+async function moveWatchableToList({
+  accountId, watchableId, toListId, models,
+}) {
+  if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
+  if (!accountId) throw new Error('accountId is required for space sync');
+  const watchable = await models.Watchable.findByPk(watchableId);
+  const toList = await models.List.findByPk(toListId);
+  if (!watchable || !toList) throw new Error('watchable or list not found');
+  const fromListId = watchable.list_id;
+  if (Number(fromListId) === Number(toListId)) return { ok: true, moved: false };
+
+  // D5-style: remove old published item records, then sync under new list.
+  await deleteWatchableRecord({ accountId, watchableId, models });
+  watchable.list_id = toList.id;
+  await watchable.save();
+  const synced = await syncWatchableRecord({
+    accountId, list: toList, watchable, models,
+  });
+  return {
+    ok: true, moved: true, fromListId, toListId: toList.id, synced,
+  };
+}
+
 module.exports = {
   SPACE_TYPE,
   SPACE_SKEY,
@@ -1189,4 +1211,5 @@ module.exports = {
   deleteListRecord,
   syncWatchableLogRecord,
   deleteWatchableLogRecord,
+  moveWatchableToList,
 };
