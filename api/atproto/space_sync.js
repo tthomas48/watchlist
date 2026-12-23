@@ -43,10 +43,17 @@ async function getSessionForAccount(accountId) {
   return client.restore(row.did);
 }
 
-async function withLibrarySpace(accountId, fn) {
+async function getSpaceContext(accountId) {
   const session = await getSessionForAccount(accountId);
   const { space } = await openLibrarySpace(session);
-  return fn({ session, space, authorityDid: session.did });
+  return {
+    session, space, did: session.did, authorityDid: session.did,
+  };
+}
+
+async function withLibrarySpace(accountId, fn) {
+  const ctx = await getSpaceContext(accountId);
+  return fn(ctx);
 }
 
 async function putRecord(space, collection, rkey, record) {
@@ -91,6 +98,7 @@ function isNotFoundError(e) {
   const msg = String(e?.message || '');
   return code.includes('NotFound') || msg.includes('NotFound');
 }
+
 
 async function getRecord(space, collection, rkey) {
   try {
@@ -459,7 +467,9 @@ async function ensureMoodMapProjection({ accountId, models }) {
   });
 }
 
-async function syncListPrefs({ accountId, list, models }) {
+async function syncListPrefs({
+  accountId, list, models, ctx,
+}) {
   if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
   if (!accountId) throw new Error('accountId is required for space sync');
   if (!list?.id) throw new Error('list is required for space sync');
@@ -471,7 +481,7 @@ async function syncListPrefs({ accountId, list, models }) {
   };
   const record = listPrefsMapper.toRecord(input);
   const rkey = listPrefsMapper.rkeyForLocalListId(list.id);
-  return withLibrarySpace(accountId, async ({ space, authorityDid }) => {
+  const run = async ({ space, authorityDid }) => {
     const res = await putRecord(space, listPrefsMapper.COLLECTION, rkey, record);
     const uri = res?.body?.uri || spaceRecordUri(authorityDid, listPrefsMapper.COLLECTION, rkey);
     await upsertRecordLink(models, {
@@ -493,7 +503,9 @@ async function syncListPrefs({ accountId, list, models }) {
     return {
       ok: true, collection: listPrefsMapper.COLLECTION, rkey, uri,
     };
-  });
+  };
+  const ctx2 = ctx || await getSpaceContext(accountId);
+  return run(ctx2);
 }
 
 async function ensureListPrefsProjection({ accountId, list, models }) {
@@ -619,12 +631,14 @@ async function deletePublicListRecord({ session, did, link }) {
   }
 }
 
-async function syncListItems({ accountId, list, models }) {
+async function syncListItems({
+  accountId, list, models, ctx,
+}) {
   if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
   if (!accountId) throw new Error('accountId is required for space sync');
   if (!list?.id) throw new Error('list is required for space sync');
-  const session = await getSessionForAccount(accountId);
-  const { space } = await openLibrarySpace(session);
+  const ctx2 = ctx || await getSpaceContext(accountId);
+  const { session, space } = ctx2;
   const watchables = await models.Watchable.findAll({ where: { list_id: list.id } });
   const results = [];
   for (let i = 0; i < watchables.length; i += 1) {
@@ -637,14 +651,15 @@ async function syncListItems({ accountId, list, models }) {
   return { ok: true, count: results.length };
 }
 
-async function syncListRecord({ accountId, list, models }) {
+async function syncListRecord({
+  accountId, list, models, ctx,
+}) {
   if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
   if (!accountId) throw new Error('accountId is required for space sync');
   if (!list?.id) throw new Error('list is required for space sync');
 
-  const session = await getSessionForAccount(accountId);
-  const { did } = session;
-  const { space } = await openLibrarySpace(session);
+  const ctx2 = ctx || await getSpaceContext(accountId);
+  const { session, space, did } = ctx2;
 
   const publicWhere = {
     location: 'public',
@@ -720,10 +735,14 @@ async function syncListRecord({ accountId, list, models }) {
   });
 
   // Sync list items (publish/mirror when shared; delete public copies when unshared).
-  await syncListItems({ accountId, list, models });
+  await syncListItems({
+    accountId, list, models, ctx: ctx2,
+  });
 
   // Keep listPrefs in sync too.
-  await syncListPrefs({ accountId, list, models });
+  await syncListPrefs({
+    accountId, list, models, ctx: ctx2,
+  });
 
   return {
     ok: true,
@@ -793,9 +812,16 @@ async function syncWatchableLogRecord({
   if (!accountId) throw new Error('accountId is required for space sync');
   if (!list?.id || !watchable?.id) throw new Error('list and watchable are required');
 
-  // Minimal S5.3: only emit a log when there is a concrete watched timestamp.
-  if (!watchable.last_played) {
-    return { skipped: true, reason: 'no-last-played' };
+  // Minimal S5.3: emit a log when there is concrete watched evidence.
+  let hasWatchedEvidence = Boolean(watchable.last_played);
+  if (!hasWatchedEvidence && models?.Episode && watchable?.id) {
+    const watchedCount = await models.Episode.count({
+      where: { watchable_id: watchable.id, watched: true },
+    });
+    hasWatchedEvidence = watchedCount > 0;
+  }
+  if (!hasWatchedEvidence) {
+    return { skipped: true, reason: 'no-watch-evidence' };
   }
 
   const session = existingSession || await getSessionForAccount(accountId);

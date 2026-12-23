@@ -3,39 +3,67 @@
  * using an existing OAuth session (DPoP-bound fetchHandler).
  */
 
-async function xrpc(session, method, body) {
-  const response = await session.fetchHandler(`/xrpc/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+async function sleep(ms) {
+  await new Promise((resolve) => {
+    setTimeout(resolve, ms);
   });
-  const text = await response.text();
-  let json;
-  try { json = JSON.parse(text); } catch { json = { raw: text }; }
-  if (!response.ok) {
-    const err = new Error(json?.message || json?.error || `XRPC ${method} failed (${response.status})`);
-    err.status = response.status;
-    err.error = json?.error;
-    err.details = json;
-    throw err;
+}
+
+async function withRetry(fn, { attempts = 3, baseMs = 400 } = {}) {
+  let lastErr;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return await fn();
+    } catch (e) {
+      lastErr = e;
+      const status = Number(e?.status || 0);
+      const retryable = status === 429 || status >= 500;
+      if (!retryable || i === attempts - 1) throw e;
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(baseMs * (2 ** i));
+    }
   }
-  return json;
+  throw lastErr;
+}
+
+async function xrpc(session, method, body) {
+  return withRetry(async () => {
+    const response = await session.fetchHandler(`/xrpc/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    let json;
+    try { json = JSON.parse(text); } catch { json = { raw: text }; }
+    if (!response.ok) {
+      const err = new Error(json?.message || json?.error || `XRPC ${method} failed (${response.status})`);
+      err.status = response.status;
+      err.error = json?.error;
+      err.details = json;
+      throw err;
+    }
+    return json;
+  });
 }
 
 async function getXrpc(session, method, params) {
-  const url = `/xrpc/${method}?${new URLSearchParams(params).toString()}`;
-  const response = await session.fetchHandler(url, { method: 'GET' });
-  const text = await response.text();
-  let json;
-  try { json = JSON.parse(text); } catch { json = { raw: text }; }
-  if (!response.ok) {
-    const err = new Error(json?.message || json?.error || `XRPC ${method} failed (${response.status})`);
-    err.status = response.status;
-    err.error = json?.error;
-    err.details = json;
-    throw err;
-  }
-  return json;
+  return withRetry(async () => {
+    const url = `/xrpc/${method}?${new URLSearchParams(params).toString()}`;
+    const response = await session.fetchHandler(url, { method: 'GET' });
+    const text = await response.text();
+    let json;
+    try { json = JSON.parse(text); } catch { json = { raw: text }; }
+    if (!response.ok) {
+      const err = new Error(json?.message || json?.error || `XRPC ${method} failed (${response.status})`);
+      err.status = response.status;
+      err.error = json?.error;
+      err.details = json;
+      throw err;
+    }
+    return json;
+  });
 }
 
 async function createRecord(session, {
