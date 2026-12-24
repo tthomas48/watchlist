@@ -79,9 +79,9 @@ Signal notes: `last_played` is set on Play. New titles start NULL. The original 
 
 Refresh should leave a Trakt-backed watchable **browsable**, not only metadata-synced:
 
-- On Trakt **add-item** and **list refresh**, download missing or **placeholder-only** posters into `data/img/local/{watchableId}.jpg` and mirror to `data/img/trakt/{type}_{traktId}.jpg`.
-- Prefer embedded list-item `images.poster` from the refresh payload (`getListItems` with `extended: full`). Pass those full list items into prefetch instead of ids-only stubs.
-- Fallback chain for URL resolution: embedded poster → `trakt.tv-images` (`getImages`) → hydrated `search.id` with images / `extended: full`. Normalize host paths to `https` and strip trailing `.webp` (existing helper rules).
+- On Trakt **add-item** (single-item prefetch) and lazy `GET /api/img/:id` backfill, download missing or **placeholder-only** posters into `data/img/local/{watchableId}.jpg` and mirror to `data/img/trakt/{type}_{traktId}.jpg`.
+- Prefer embedded `images.poster` from the `search.id` hydration payload (`extended: full`) — Trakt search rows carry them now.
+- Fallback chain for URL resolution: embedded poster → `trakt.tv-images` (`getImages`) → hydrated `search.id` with images / `extended: full`. Normalize scheme-less host paths to `https`, keeping the `.webp` suffix — the CDN 404s the extensionless path (existing helper rules).
 - Skip re-download when a non-placeholder local file already exists; retry when the file is missing or byte-identical to the bundled default poster.
 - **Local-only** watchables (no `trakt_id`) stay on manual Image URL (unchanged).
 - Keep Edit → Image URL as an override; do **not** require writing `Watchables.image` for the happy path.

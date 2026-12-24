@@ -409,11 +409,10 @@ describe('POST /lists/:id/items', () => {
     expect(accountIdArg).toBe(account.id);
   });
 
-  it('still creates the watchable when the poster prefetch fails', async () => {
+  it('still creates the watchable when the poster download fails', async () => {
     const list = await models.List.create({ name: 'Movies' });
-    posterHelper.posterUrlForCandidate.mockRejectedValueOnce(
-      new Error('poster download failed'),
-    );
+    const posterUrl = 'https://media.trakt.tv/movies/385396/medium/poster.webp';
+    posterHelper.posterUrlForCandidate.mockResolvedValueOnce(posterUrl);
     posterServe.downloadPosterToLocal.mockRejectedValueOnce(
       new Error('request failed with status code 404'),
     );
@@ -423,6 +422,7 @@ describe('POST /lists/:id/items', () => {
     });
     expect(res.statusCode).toBe(201);
     expect(res.body.title).toBe('Test Movie');
+    expect(posterServe.downloadPosterToLocal).toHaveBeenCalledTimes(1);
     expect(await models.Watchable.count({ where: { list_id: list.id } })).toBe(1);
   });
 

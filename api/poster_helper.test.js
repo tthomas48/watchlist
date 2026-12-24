@@ -50,6 +50,17 @@ describe('poster_helper', () => {
       ).toBe('https://media.trakt.tv/movies/385396/medium/poster.webp');
     });
 
+    it('keeps .webp through protocol-relative Trakt URLs', () => {
+      expect(
+        normalizePosterValue('//media.trakt.tv/movies/385396/medium/poster.webp'),
+      ).toBe('https://media.trakt.tv/movies/385396/medium/poster.webp');
+    });
+
+    it('falls back through array entries when the tail is unusable', () => {
+      const raw = ['https://good.example/a.webp', 'not a url'];
+      expect(normalizePosterValue(raw)).toBe('https://good.example/a.webp');
+    });
+
     it('prefers full on poster objects', () => {
       expect(
         normalizePosterValue({

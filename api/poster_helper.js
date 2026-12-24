@@ -56,8 +56,16 @@ function normalizePosterValue(poster) {
     return /^https?:\/\//i.test(s) ? s : null;
   }
   if (Array.isArray(poster) && poster.length) {
-    const last = poster[poster.length - 1];
-    return normalizePosterValue(last);
+    // Trakt ships arrays; the tail is the preferred size but may be
+    // unusable — fall back through earlier entries instead of dropping
+    // the poster entirely.
+    for (let i = poster.length - 1; i >= 0; i -= 1) {
+      const out = normalizePosterValue(poster[i]);
+      if (out) {
+        return out;
+      }
+    }
+    return null;
   }
   // trakt.tv-images often returns { full, medium, thumb }.
   if (typeof poster === 'object') {

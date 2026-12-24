@@ -66,17 +66,28 @@ function localPosterPath(watchableId, accountId) {
 
 /**
  * Download a remote poster URL into the account's local cache and mirror to
- * the shared trakt cache when possible.
+ * the shared trakt cache when possible. The body is staged through a unique
+ * temp file and atomically renamed: a stream that dies mid-body must never
+ * leave a truncated file behind (it would not match the placeholder check,
+ * so it would be served as a real poster forever).
  * @param {{ id: string|number, media_type?: string, trakt_id?: string|number }} watchable
  * @param {string} url
  * @param {number|string} accountId
- * @returns {Promise<string>} Absolute path of the local JPEG
+ * @returns {Promise<string>} Absolute path of the local poster file (may
+ *   hold webp bytes in the .jpg-keyed path)
  */
 async function downloadPosterToLocal(watchable, url, accountId) {
   ensureLocalImageDir(accountId);
   const fullPath = localPosterPath(watchable.id, accountId);
-  const response = await axios({ method: 'get', url, responseType: 'stream' });
-  await pipeline(response.data, fs.createWriteStream(fullPath));
+  const tmpPath = `${fullPath}.tmp-${crypto.randomBytes(6).toString('hex')}`;
+  try {
+    const response = await axios({ method: 'get', url, responseType: 'stream' });
+    await pipeline(response.data, fs.createWriteStream(tmpPath));
+    await fs.promises.rename(tmpPath, fullPath);
+  } catch (e) {
+    await fs.promises.unlink(tmpPath).catch(() => {});
+    throw e;
+  }
   const traktPath = traktPosterDiskPath(watchable.media_type, watchable.trakt_id);
   if (traktPath) {
     const traktDir = path.dirname(traktPath);
