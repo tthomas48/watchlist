@@ -81,7 +81,7 @@ Refresh should leave a Trakt-backed watchable **browsable**, not only metadata-s
 
 - On Trakt **add-item** (single-item prefetch) and lazy `GET /api/img/:id` backfill, download missing or **placeholder-only** posters into `data/img/local/{watchableId}.jpg` and mirror to `data/img/trakt/{type}_{traktId}.jpg`.
 - Prefer embedded `images.poster` from the `search.id` hydration payload (`extended: full`) — Trakt search rows carry them now.
-- Fallback chain for URL resolution: embedded poster → `trakt.tv-images` (`getImages`) → hydrated `search.id` with images / `extended: full`. Normalize scheme-less host paths to `https`, keeping the `.webp` suffix — the CDN 404s the extensionless path (existing helper rules).
+- Fallback chain for URL resolution: embedded poster → hydrated `search.id` with images / `extended: full` (the `trakt.tv-images` plugin fallback — fanart/omdb/tmdb/tvdb, unconfigured keys — was dead weight and is removed). Normalize scheme-less **Trakt-host** paths to `https` (host-anchored match — a string merely containing `.trakt.tv/` stays null), keeping the `.webp` suffix — the CDN 404s the extensionless path (existing helper rules).
 - Skip re-download when a non-placeholder local file already exists; retry when the file is missing or byte-identical to the bundled default poster.
 - **Local-only** watchables (no `trakt_id`) stay on manual Image URL (unchanged).
 - Keep Edit → Image URL as an override; do **not** require writing `Watchables.image` for the happy path.

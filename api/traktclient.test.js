@@ -78,18 +78,6 @@ describe('TraktClient', () => {
     });
   });
 
-  describe('getImages', () => {
-    it('delegates to the images plugin', async () => {
-      const get = jest.fn().mockResolvedValue({ poster: 'https://img/x.jpg' });
-      const client = new TraktClient('id', 'secret');
-      client.traktClient = { images: { get } };
-
-      await client.getImages({ trakt: 1, type: 'movie' });
-
-      expect(get).toHaveBeenCalledWith({ trakt: 1, type: 'movie' });
-    });
-  });
-
   describe('getVideos', () => {
     it('calls movies videos endpoint', async () => {
       const call = jest.fn().mockResolvedValue([{ type: 'trailer', url: 'https://youtu.be/x' }]);

@@ -24,9 +24,6 @@ const ErrorWithStatus = require('../ErrorWithStatus');
  *   - funnels every outbound call through a simple token budget so N users
  *     sharing one key cannot hammer Trakt (queued, never failed).
  *
- * `getImages` is deliberately NOT meta-cached: posters keep the existing
- * content-addressed disk cache (`img/trakt/`), which is a stronger cache.
- *
  * Technical note: the trakt.tv lib only attaches `Authorization` on
  * `auth: true` endpoints, and the entire remaining read surface
  * (search/text, search/id, seasons/summary, videos) is public — so the
@@ -510,16 +507,6 @@ class TraktAppClient extends TraktClient {
       () => this.callWithRefreshRetry(() => super.getVideos(mediaType, id)),
     );
   }
-
-  /**
-   * Posters: disk cache only (img/trakt/, shared across users) — no meta
-   * cache layer, matching the existing behavior.
-   */
-  async getImages(ids) {
-    await this.ensureToken();
-    await this.bucket.take();
-    return super.getImages(ids);
-  }
 }
 
 let singleton = null;
@@ -542,7 +529,7 @@ function traktAppClient() {
   return singleton;
 }
 
-const unavailableMethods = ['searchText', 'searchByTraktId', 'getSeasons', 'getVideos', 'getImages'];
+const unavailableMethods = ['searchText', 'searchByTraktId', 'getSeasons', 'getVideos'];
 
 /**
  * Stand-in used when TRAKT_CLIENT_ID is unset: every use answers a clean

@@ -48,7 +48,6 @@ function stubRawLib(client, overrides = {}) {
     seasons: {
       summary: jest.fn().mockResolvedValue([{ season: 1, episodes: [{ season: 1, number: 1 }] }]),
     },
-    images: { get: jest.fn().mockResolvedValue({ poster: 'https://img/x.jpg' }) },
     _call: jest.fn().mockResolvedValue([{ type: 'trailer', url: 'https://youtu.be/x' }]),
     ...overrides,
   };
@@ -114,7 +113,7 @@ describe('isDefinitiveGrantRejection', () => {
 describe('unavailableTraktAppClient', () => {
   it('answers clean 503s on every read method', async () => {
     const unavailable = unavailableTraktAppClient();
-    const methods = ['searchText', 'searchByTraktId', 'getSeasons', 'getVideos', 'getImages'];
+    const methods = ['searchText', 'searchByTraktId', 'getSeasons', 'getVideos'];
     for (let i = 0; i < methods.length; i += 1) {
       // eslint-disable-next-line no-await-in-loop
       await expect(unavailable[methods[i]]('x')).rejects.toMatchObject({
@@ -215,14 +214,6 @@ describe('TraktAppClient', () => {
       expect(client.traktClient.search.id).toHaveBeenCalledTimes(1);
       // eslint-disable-next-line no-underscore-dangle
       expect(client.traktClient._call).toHaveBeenCalledTimes(1);
-    });
-
-    it('getImages skips the meta cache (disk cache only)', async () => {
-      const client = buildClient();
-      await client.getImages({ trakt: 1, type: 'movie' });
-
-      expect(client.traktClient.images.get).toHaveBeenCalledTimes(1);
-      expect(await fixture.meta.models.TraktMetaCache.count()).toBe(0);
     });
   });
 

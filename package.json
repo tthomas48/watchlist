@@ -63,7 +63,6 @@
     "sqlite3": "^6.0.1",
     "streaming-availability": "^4.5.0",
     "trakt.tv": "^8.2.0",
-    "trakt.tv-images": "^5.2.0",
     "trakt.tv-queued": "^3.0.0",
     "umzug": "^3.8.3",
     "vite": "^8.3.5",

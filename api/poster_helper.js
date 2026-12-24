@@ -45,11 +45,14 @@ function normalizePosterValue(poster) {
       return /^https?:\/\//i.test(url) ? url : null;
     }
     // Trakt CDN paths without scheme (e.g. media.trakt.tv/movies/385396/medium/poster.webp).
+    // Anchored to a trakt.tv host so a string that merely CONTAINS ".trakt.tv/"
+    // (e.g. evil.example/proxy?u=.trakt.tv/) cannot smuggle a non-Trakt host
+    // past this branch — the old unanchored substring match did exactly that.
     // Keep the .webp suffix: the extensionless path 404s on the CDN (verified
     // Dec 2026). Stripping used to expose a working .../file.jpg when Trakt's
     // URLs had a real extension underneath, but the current extensionless
     // sources serve only the .webp file.
-    if (/\.trakt\.tv\//i.test(s) && !/^https?:\/\//i.test(s)) {
+    if (/^(?:[a-z0-9-]+\.)+trakt\.tv\//i.test(s) && !/^https?:\/\//i.test(s)) {
       return `https://${s}`;
     }
     // Never return non-URL-ish strings; avoid <img src="[object Object]"> etc.
@@ -67,7 +70,7 @@ function normalizePosterValue(poster) {
     }
     return null;
   }
-  // trakt.tv-images often returns { full, medium, thumb }.
+  // Poster objects (e.g. { full, medium, thumb }) carry size variants.
   if (typeof poster === 'object') {
     const preferred = [poster.full, poster.medium, poster.thumb, poster.small];
     for (let i = 0; i < preferred.length; i += 1) {
@@ -103,22 +106,9 @@ async function posterUrlForCandidate(traktClient, item) {
 
   const idNum = Number(id);
 
-  try {
-    debug('poster lookup requesting getImages type=%s traktId=%s', type, id);
-    const viaPlugin = await traktClient.getImages({ trakt: idNum, type });
-    const fromPlugin = normalizePosterValue(viaPlugin?.poster);
-    if (fromPlugin) {
-      debug('poster lookup resolved from getImages type=%s traktId=%s url=%s', type, id, fromPlugin);
-      return fromPlugin;
-    }
-  } catch (e) {
-    debug(
-      'poster lookup getImages error type=%s traktId=%s message=%s',
-      type,
-      id,
-      e?.message || e,
-    );
-  }
+  // The trakt.tv-images plugin fallback (fanart/omdb/tmdb/tvdb lookups) was
+  // removed: it was dead in this deployment (no API keys configured, omdb
+  // requires a key) and Trakt search rows embed images now.
 
   try {
     debug('poster lookup requesting search.id extended=full type=%s traktId=%s', type, id);

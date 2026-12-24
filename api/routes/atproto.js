@@ -24,8 +24,12 @@ function toPublicIdentity(row) {
 
 function isSafeReturnTo(value) {
   if (typeof value !== 'string') return false;
-  if (!value.startsWith('/')) return false;
-  if (value.startsWith('//')) return false;
+  if (!value.startsWith('/') || value.startsWith('//')) return false;
+  // Browsers treat '\' like '/' in special-scheme URLs and strip tab/newline
+  // anywhere, so '/\evil.com' or '/\t/evil.com' would redirect off-origin.
+  // Only plain same-origin paths are ever legitimate return targets.
+  // eslint-disable-next-line no-control-regex -- deliberately matching control chars to reject them
+  if (/[\u0000-\u001f\u007f\\]/.test(value)) return false;
   return true;
 }
 
@@ -138,7 +142,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
       const params = new URLSearchParams(req.url.split('?')[1] || '');
       const { session, state, did } = await atproto.handleCallback(params);
       const mode = state?.mode || (state?.accountId ? 'link' : 'login');
-      const returnTo = isSafeReturnTo(state?.returnTo) ? state.returnTo : '/';
+      const safeReturnTo = isSafeReturnTo(state?.returnTo) ? state.returnTo : null;
 
       const {
         AtprotoIdentity, Account, AppConfig,
@@ -184,7 +188,10 @@ function mountAtprotoRoutes(apiRouter, deps) {
           last_verified_at: new Date(),
           revoked_at: null,
         });
-        res.redirect(`${atproto.appBaseUrl()}/?atproto=linked`);
+        // Linking started from a page with a returnTo (e.g. a logged-in user
+        // opening /login?returnTo=/activate/<code> for a TV sign-in): send them
+        // back there; plain settings-link flows fall back to the banner.
+        res.redirect(safeReturnTo || `${atproto.appBaseUrl()}/?atproto=linked`);
         return;
       }
 
@@ -237,7 +244,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
       await regenerateSession(req);
       req.session.accountId = account.id;
       debug(`Atmosphere login for account ${account.id} (${did})`);
-      res.redirect(returnTo);
+      res.redirect(safeReturnTo || '/');
     } catch (e) {
       debug(`ATProto callback failed: ${e.message}`);
       res.status(400).send('ATProto authorization failed');
@@ -412,4 +419,4 @@ function mountAtprotoRoutes(apiRouter, deps) {
 
 module.exports = mountAtprotoRoutes;
 // eslint-disable-next-line no-underscore-dangle
-module.exports._test = { toPublicIdentity };
+module.exports._test = { toPublicIdentity, isSafeReturnTo };

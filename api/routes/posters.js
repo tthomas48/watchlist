@@ -56,29 +56,32 @@ function mountPosterRoutes(apiRouter, deps) {
           [type]: { ids: { trakt: idNum } },
         };
 
-        let posterUrl = await posterHelper.posterUrlForCandidate(traktClient, minimal);
-        if (!posterUrl) {
-          const sresInner = await traktClient.searchByTraktId(type, idNum);
-          if (sresInner.length > 0) {
-            // Copy, never mutate: the app client coalesces concurrent
-            // fetches, so the returned object may be shared.
-            const { ids } = sresInner[0][type];
-            const images = await traktClient.getImages({ ...ids, type });
-            posterUrl = posterHelper.normalizePosterValue(images?.poster);
-          }
-        }
+        // posterUrlForCandidate resolves embedded images and, when they are
+        // missing, rehydrates through the app client's meta-cached search.
+        const posterUrl = await posterHelper.posterUrlForCandidate(traktClient, minimal);
 
         if (posterUrl) {
-          const response = await axios({
-            method: 'get',
-            url: posterUrl,
-            responseType: 'stream',
-          });
           const traktDir = path.dirname(traktPath);
           if (!fs.existsSync(traktDir)) {
             fs.mkdirSync(traktDir, { recursive: true });
           }
-          await pipeline(response.data, fs.createWriteStream(traktPath));
+          // Stage then rename: a stream that dies mid-body must not poison
+          // the SHARED cache with a truncated file every user would then
+          // serve forever (it would not match the placeholder check).
+          const rand = Math.random().toString(36).slice(2, 8);
+          const tmpPath = `${traktPath}.tmp-${process.pid}-${Date.now()}-${rand}`;
+          try {
+            const response = await axios({
+              method: 'get',
+              url: posterUrl,
+              responseType: 'stream',
+            });
+            await pipeline(response.data, fs.createWriteStream(tmpPath));
+            await fs.promises.rename(tmpPath, traktPath);
+          } catch (e) {
+            await fs.promises.unlink(tmpPath).catch(() => {});
+            throw e;
+          }
           await pipeline(fs.createReadStream(traktPath), res);
           return;
         }

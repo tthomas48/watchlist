@@ -1,5 +1,4 @@
 const Trakt = require('trakt.tv');
-const TraktImages = require('trakt.tv-images');
 const TraktQueued = require('trakt.tv-queued');
 
 /**
@@ -7,8 +6,10 @@ const TraktQueued = require('trakt.tv-queued');
  * docs/multitenant/PHASE3_TRAKT_READ_ONLY.md). Every user identity concept
  * (OAuth login, per-user tokens, scrobbling, list writes, personalized
  * recommendations) is gone; what remains is search, id resolution, seasons,
- * videos, and images. `api/trakt_app_client.js` wraps this class with the
- * app token, a shared metadata cache, and an outbound budget.
+ * and videos. Posters resolve from images embedded in the search rows — the
+ * trakt.tv-images plugin (fanart/omdb/tmdb/tvdb) was dead weight in this
+ * deployment and is gone. `api/trakt_app_client.js` wraps this class with
+ * the app token, a shared metadata cache, and an outbound budget.
  */
 class TraktClient {
   /**
@@ -23,14 +24,9 @@ class TraktClient {
       client_secret: clientSecret,
       ...(redirectUri ? { redirect_uri: redirectUri } : {}),
       plugins: {
-        images: TraktImages,
         queued: TraktQueued,
       },
       options: {
-        images: {
-          smallerImages: true, // reduce image size, save bandwidth. defaults to false.
-          cached: true, // requires trakt.tv-cached
-        },
         queued: {
           concurrency: 5,
           delay: 0.5,
@@ -62,10 +58,6 @@ class TraktClient {
       type: t,
       extended: 'full',
     });
-  }
-
-  async getImages(ids) {
-    return this.traktClient.images.get(ids);
   }
 
   async getSeasons(traktId) {

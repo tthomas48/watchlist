@@ -184,9 +184,14 @@ async function getClient() {
       keyset,
       requestLock,
       stateStore: {
-        async set(key, internalState) { stateStore.set(key, internalState); },
+        // Return the store promises: the client awaits them, and a dropped
+        // `set` would hand out an authorize URL whose state row never lands
+        // (the callback would then 400). `del` is best-effort cleanup.
+        async set(key, internalState) { return stateStore.set(key, internalState); },
         async get(key) { return stateStore.get(key); },
-        async del(key) { stateStore.del(key); },
+        async del(key) {
+          return stateStore.del(key).catch((e) => debug(`state del failed: ${e.message}`));
+        },
       },
       sessionStore,
     });
@@ -194,9 +199,23 @@ async function getClient() {
   return clientPromise;
 }
 
-async function startAuthorization(handle, { accountId }) {
+/**
+ * Build the OAuth state handed to the client. The library stores it
+ * server-side in the state store (keyed by its own random `state` nonce) and
+ * returns it on callback, so every field the callback needs — mode and the
+ * post-login returnTo (e.g. /activate/<code> for a pending TV sign-in) —
+ * must be encoded here, or the callback silently falls back to '/'.
+ * @param {string} handle
+ * @param {{ accountId?: number|null, mode?: 'login'|'link', returnTo?: string|null }} opts
+ */
+async function startAuthorization(handle, { accountId, mode, returnTo }) {
   const client = await getClient();
-  const state = encodeState({ accountId, nonce: crypto.randomBytes(8).toString('hex') });
+  const state = encodeState({
+    accountId,
+    mode,
+    returnTo,
+    nonce: crypto.randomBytes(8).toString('hex'),
+  });
   const url = await client.authorize(handle, { state });
   return { url: String(url) };
 }

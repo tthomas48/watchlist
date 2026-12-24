@@ -283,4 +283,76 @@ describe('atproto routes', () => {
     await callRoute(routes.get['/auth/atproto/callback'], req, res);
     expect(res.statusCode).toBe(409);
   });
+
+  test('callback link mode honors a safe returnTo', async () => {
+    atproto.atprotoEnabled.mockReturnValue(true);
+    const account = await createAccount();
+    await models.AtprotoIdentity.create({ account_id: account.id, did: 'did:plc:abc123' });
+    atproto.handleCallback.mockResolvedValue({
+      session: { did: 'did:plc:abc123' },
+      state: { mode: 'link', accountId: account.id, returnTo: '/activate/ABCD1234' },
+      did: 'did:plc:abc123',
+    });
+    const req = makeReq({ url: '/auth/atproto/callback?code=x&state=y' });
+    const res = makeRes();
+    await callRoute(routes.get['/auth/atproto/callback'], req, res);
+    expect(res.redirectedTo).toBe('/activate/ABCD1234');
+  });
+
+  test('callback link mode without returnTo lands on the linked banner', async () => {
+    atproto.atprotoEnabled.mockReturnValue(true);
+    const account = await createAccount();
+    await models.AtprotoIdentity.create({ account_id: account.id, did: 'did:plc:abc123' });
+    atproto.handleCallback.mockResolvedValue({
+      session: { did: 'did:plc:abc123' },
+      state: { mode: 'link', accountId: account.id },
+      did: 'did:plc:abc123',
+    });
+    const req = makeReq({ url: '/auth/atproto/callback?code=x&state=y' });
+    const res = makeRes();
+    await callRoute(routes.get['/auth/atproto/callback'], req, res);
+    expect(res.redirectedTo).toBe('https://watchlist.test/?atproto=linked');
+  });
+
+  test('callback login mode rejects an off-origin returnTo', async () => {
+    atproto.atprotoEnabled.mockReturnValue(true);
+    atproto.handleCallback.mockResolvedValue({
+      session: { did: 'did:plc:abc123' },
+      state: { mode: 'login', returnTo: '/\\evil.com' },
+      did: 'did:plc:abc123',
+    });
+    const req = makeReq({ url: '/auth/atproto/callback?code=x&state=y' });
+    const res = makeRes();
+    await callRoute(routes.get['/auth/atproto/callback'], req, res);
+    expect(res.redirectedTo).toBe('/');
+  });
+});
+
+describe('isSafeReturnTo', () => {
+  // eslint-disable-next-line no-underscore-dangle -- test-only export
+  const { isSafeReturnTo } = mountAtprotoRoutes._test;
+
+  test('accepts same-origin paths', () => {
+    expect(isSafeReturnTo('/')).toBe(true);
+    expect(isSafeReturnTo('/activate/ABCD1234')).toBe(true);
+    expect(isSafeReturnTo('/vote/abc?join=1')).toBe(true);
+  });
+
+  test('rejects protocol-relative and absolute off-origin values', () => {
+    expect(isSafeReturnTo('//evil.com')).toBe(false);
+    expect(isSafeReturnTo('https://evil.com')).toBe(false);
+    expect(isSafeReturnTo('activate/ABCD1234')).toBe(false);
+    expect(isSafeReturnTo(null)).toBe(false);
+    expect(isSafeReturnTo('')).toBe(false);
+  });
+
+  test('rejects backslash and control-character bypasses', () => {
+    // WHATWG URL parsing treats '\' like '/' in special schemes and strips
+    // tab/newline, so these all resolve to '//' + host.
+    expect(isSafeReturnTo('/\\evil.com')).toBe(false);
+    expect(isSafeReturnTo('/\t/evil.com')).toBe(false);
+    expect(isSafeReturnTo('/\n/evil.com')).toBe(false);
+    expect(isSafeReturnTo('/activate/AB\u00001234')).toBe(false);
+    expect(isSafeReturnTo('/watchable/1\\2')).toBe(false);
+  });
 });
