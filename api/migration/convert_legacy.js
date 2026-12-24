@@ -538,13 +538,18 @@ async function convertLegacyInstall({
       fs.copyFileSync(legacyDb, backupPath);
     }
 
-    // 10. First login link for the new account (mailer console fallback
-    //     prints it locally; the click is both login and verification).
-    //     Lazy require: auth_provider imports this module (for the web
-    //     wizard route), so a top-level import would be circular.
-    // eslint-disable-next-line global-require
-    const { issueLink } = require('../auth/auth_provider');
-    const loginUrl = await issueLink(state.account, 'login');
+    // 10. Optional legacy login link (email-link auth removed in Atmosphere-only mode).
+    let loginUrl = null;
+    try {
+      // eslint-disable-next-line global-require
+      const auth = require('../auth/auth_provider');
+      if (typeof auth.issueLink === 'function') {
+        loginUrl = await auth.issueLink(state.account, 'login');
+      }
+    } catch (e) {
+      // Atmosphere-only installs do not use email login links.
+      loginUrl = null;
+    }
 
     if (state.createdMeta) {
       await state.meta.sequelize.close();
