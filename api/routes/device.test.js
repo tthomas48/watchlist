@@ -112,12 +112,6 @@ async function callRoute(chain, req, res) {
   await Promise.race([pipeline, res.finished]);
 }
 
-function deviceTokenFromMail() {
-  const { calls } = mailer.sendDeviceLoginEmail.mock;
-  const url = calls[calls.length - 1][1];
-  return new URL(url);
-}
-
 beforeAll(async () => {
   savedDataDir = process.env.DATA_DIR;
   savedAppUrl = process.env.APP_URL;

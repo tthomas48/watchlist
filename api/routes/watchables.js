@@ -168,7 +168,10 @@ function mountWatchableRoutes(apiRouter, deps) {
         );
         if (spaceSync.spacesEnabled()) {
           await spaceSync.syncWatchableRecommendations({
-            accountId: req.account.id, watchableId: watchable.id, personIds: watchableUpdate.personIds, models: req.models,
+            accountId: req.account.id,
+            watchableId: watchable.id,
+            personIds: watchableUpdate.personIds,
+            models: req.models,
           });
         }
       }

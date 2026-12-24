@@ -1222,7 +1222,11 @@ async function syncWatchableRecommendations({
 }) {
   if (!spacesEnabled()) return { skipped: true, reason: 'spaces-disabled' };
   const { space, authorityDid } = await getSpaceContext(accountId);
-  const watchableUri = spaceRecordUri(authorityDid, trackingListItemMapper.SPACE_COLLECTION, trackingListItemMapper.rkeyForWatchableId(watchableId));
+  const watchableUri = spaceRecordUri(
+    authorityDid,
+    trackingListItemMapper.SPACE_COLLECTION,
+    trackingListItemMapper.rkeyForWatchableId(watchableId),
+  );
   const ids = Array.isArray(personIds) ? personIds : [];
   for (let i = 0; i < ids.length; i += 1) {
     const personId = ids[i];
@@ -1230,10 +1234,26 @@ async function syncWatchableRecommendations({
     const record = recommendationMapper.toRecord({ watchableId, personId, watchableUri });
     // eslint-disable-next-line no-await-in-loop
     const res = await putRecord(space, recommendationMapper.COLLECTION, rkey, record);
-    const uri = res?.body?.uri || spaceRecordUri(authorityDid, recommendationMapper.COLLECTION, rkey);
+    const uri = res?.body?.uri || spaceRecordUri(
+      authorityDid,
+      recommendationMapper.COLLECTION,
+      rkey,
+    );
     // eslint-disable-next-line no-await-in-loop
     await upsertRecordLink(models, {
-      location: 'space', authorityDid, spaceType: SPACE_TYPE, collection: recommendationMapper.COLLECTION, rkey, uri, cid: res?.body?.cid || null, rev: res?.body?.rev || null, localTable: 'WatchablePeople', localId: `${watchableId}:${personId}`, canonical: false, lastPushedAt: new Date(), syncError: null,
+      location: 'space',
+      authorityDid,
+      spaceType: SPACE_TYPE,
+      collection: recommendationMapper.COLLECTION,
+      rkey,
+      uri,
+      cid: res?.body?.cid || null,
+      rev: res?.body?.rev || null,
+      localTable: 'WatchablePeople',
+      localId: `${watchableId}:${personId}`,
+      canonical: false,
+      lastPushedAt: new Date(),
+      syncError: null,
     });
   }
   return { ok: true, count: ids.length };

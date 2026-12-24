@@ -179,7 +179,9 @@ describe('atproto routes', () => {
     const req = makeReq();
     const res = makeRes();
     await callRoute(routes.get['/auth/atproto/status'], req, res);
-    expect(res.body).toEqual({ enabled: true, linked: false, identity: null, pendingClaim: null });
+    expect(res.body).toEqual({
+      enabled: true, linked: false, identity: null, pendingClaim: null,
+    });
   });
 
   test('start requires handle', async () => {

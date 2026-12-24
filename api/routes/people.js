@@ -41,7 +41,13 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
           name: body.name,
           avatarUrl: body.avatarUrl,
         });
-        if (spaceSync.spacesEnabled()) await spaceSync.syncPerson({ accountId: req.account.id, person, models: req.models });
+        if (spaceSync.spacesEnabled()) {
+          await spaceSync.syncPerson({
+            accountId: req.account.id,
+            person,
+            models: req.models,
+          });
+        }
         res.status(201).json(person);
       } catch (e) {
         if (e.status) {
@@ -67,7 +73,13 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
           res.status(404).json({ message: 'not found' });
           return;
         }
-        if (spaceSync.spacesEnabled()) await spaceSync.syncPerson({ accountId: req.account.id, person, models: req.models });
+        if (spaceSync.spacesEnabled()) {
+          await spaceSync.syncPerson({
+            accountId: req.account.id,
+            person,
+            models: req.models,
+          });
+        }
         res.json(person);
       } catch (e) {
         if (e.status) {
@@ -89,7 +101,13 @@ function mountPeopleRoutes(apiRouter, { authProvider }) {
         res.status(404).json({ message: 'not found' });
         return;
       }
-      if (spaceSync.spacesEnabled()) await spaceSync.deletePersonRecord({ accountId: req.account.id, personId, models: req.models });
+      if (spaceSync.spacesEnabled()) {
+        await spaceSync.deletePersonRecord({
+          accountId: req.account.id,
+          personId,
+          models: req.models,
+        });
+      }
       res.status(204).send();
     }),
   );

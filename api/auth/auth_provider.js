@@ -180,4 +180,3 @@ function normalizeEmail(raw) {
 
 module.exports = AuthProvider;
 module.exports.normalizeEmail = normalizeEmail;
-

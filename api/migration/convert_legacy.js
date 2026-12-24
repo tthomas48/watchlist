@@ -546,7 +546,7 @@ async function convertLegacyInstall({
       if (typeof auth.issueLink === 'function') {
         loginUrl = await auth.issueLink(state.account, 'login');
       }
-    } catch (e) {
+    } catch {
       // Atmosphere-only installs do not use email login links.
       loginUrl = null;
     }
