@@ -1,0 +1,31 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.tracking.listItem",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "Popfeed-shaped list item record for private Creditsroll space sync/migration. Field-compatible with social.popfeed.feed.listItem where practical.",
+      "record": {
+        "type": "object",
+        "required": ["identifiers", "creativeWorkType", "addedAt", "listUri"],
+        "properties": {
+          "identifiers": { "type": "unknown", "description": "Popfeed-compatible identifiers object (tmdbId/imdbId/etc.)." },
+          "creativeWorkType": { "type": "string", "maxLength": 32 },
+          "title": { "type": "string", "maxLength": 512 },
+          "listUri": { "type": "string", "maxLength": 2048, "description": "List URI (public at:// or space at:space://) or stable local ref." },
+          "listType": { "type": "string", "maxLength": 50 },
+          "status": { "type": "string", "maxLength": 32, "description": "Popfeed-compatible status token (e.g. #in_progress)." },
+          "addedAt": { "type": "string", "format": "datetime" },
+          "startedAt": { "type": "string", "format": "datetime" },
+          "completedAt": { "type": "string", "format": "datetime" },
+          "watchedEpisodes": { "type": "array", "items": { "type": "unknown" } },
+          "sourceLogUri": { "type": "string", "format": "at-uri" },
+          "posterUrl": { "type": "string", "maxLength": 2048 },
+          "genres": { "type": "array", "items": { "type": "string", "maxLength": 64 } },
+          "releaseDate": { "type": "string", "maxLength": 32 }
+        }
+      }
+    }
+  }
+}

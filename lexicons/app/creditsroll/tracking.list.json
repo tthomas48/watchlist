@@ -1,0 +1,25 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.tracking.list",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "Popfeed-shaped list record for private Creditsroll space sync/migration. Field-compatible with social.popfeed.feed.list where practical.",
+      "record": {
+        "type": "object",
+        "required": ["name", "createdAt"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 100 },
+          "description": { "type": "string", "maxLength": 500 },
+          "listType": { "type": "string", "maxLength": 50, "description": "Popfeed-compatible listType (e.g. default, watched_movies)." },
+          "ordered": { "type": "boolean" },
+          "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 } },
+          "itemOrder": { "type": "array", "items": { "type": "string", "format": "at-uri" } },
+          "createdAt": { "type": "string", "format": "datetime" },
+          "updatedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

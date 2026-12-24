@@ -1,0 +1,26 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.listPrefs",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "Per-list Creditsroll preferences and share/publication state (private).",
+      "record": {
+        "type": "object",
+        "required": ["localListId", "createdAt"],
+        "properties": {
+          "localListId": { "type": "string", "maxLength": 64, "description": "Local Creditsroll list id." },
+          "shareOnPopfeed": { "type": "boolean", "default": false, "description": "When true, publish as public Popfeed list (listType=default)." },
+          "publicListUri": { "type": "string", "format": "at-uri", "description": "Published public Popfeed feed.list URI, if shared." },
+          "viewMode": { "type": "string", "maxLength": 32, "knownValues": ["flat", "shelves"] },
+          "videoStoreMode": { "type": "boolean" },
+          "sort": { "type": "string", "maxLength": 64 },
+          "position": { "type": "integer" },
+          "createdAt": { "type": "string", "format": "datetime" },
+          "updatedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

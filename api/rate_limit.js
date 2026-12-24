@@ -97,6 +97,12 @@ const POLICIES = {
     max: 10,
     message: 'Too many auth attempts from this address, try again shortly.',
   },
+  // ATProto OAuth start/callback/disconnect (Phase A).
+  AUTH_ATPROTO: {
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    message: 'Too many ATProto auth attempts, try again shortly.',
+  },
   // Stacks on top of AUTH_IP for link-request: one email cannot be used
   // to farm links even across IPs.
   LINK_EMAIL: {

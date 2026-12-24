@@ -109,8 +109,8 @@ describe('convertLegacyInstall', () => {
       voteSessions: 1,
       automationToken: null,
     });
-    expect(result.loginUrl).toMatch(/^https?:\/\//);
-    expect(result.loginUrl).toContain('/api/auth/link?token=');
+    // Atmosphere-only hard cutover: legacy email login link is no longer issued.
+    expect(result.loginUrl).toBeNull();
     expect(result.legacyBackupPath).toBe(`${legacyDb}.bak`);
     expect(fs.existsSync(`${legacyDb}.bak`)).toBe(true);
     expect(digest(legacyDb)).toBe(originalHash);

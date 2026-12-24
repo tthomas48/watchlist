@@ -10,6 +10,8 @@ import MoreVertIcon from '@mui/icons-material/MoreVert';
 import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
+import PublicIcon from '@mui/icons-material/Public';
+import CheckIcon from '@mui/icons-material/Check';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 
@@ -73,6 +75,10 @@ function ListPicker({ list, setList }) {
 
   const deleteMutation = useMutation({
     mutationFn: async () => api.deleteList(list.id),
+  });
+
+  const shareMutation = useMutation({
+    mutationFn: async () => api.updateList(list.id, { shareOnPopfeed: !list?.share_on_popfeed }),
   });
 
   const closeDialog = () => {
@@ -249,6 +255,32 @@ function ListPicker({ list, setList }) {
         >
           <DeleteIcon sx={{ mr: 1.5 }} />
           Delete…
+        </MenuItem>
+        <MenuItem
+          disabled={!hasList || shareMutation.isPending}
+          onClick={() => {
+            shareMutation.mutate(undefined, {
+              onSuccess: (updated) => {
+                setMenuAnchorEl(null);
+                afterListMutation(updated);
+                messageContext.sendMessage({
+                  message: updated?.share_on_popfeed
+                    ? 'List marked to share on Popfeed (publishing happens in sync).'
+                    : 'List unshared on Popfeed.',
+                  severity: 'success',
+                  open: true,
+                });
+              },
+              onError: (e) => messageContext.sendMessage({
+                message: e.message,
+                severity: 'error',
+                open: true,
+              }),
+            });
+          }}
+        >
+          {list?.share_on_popfeed ? <CheckIcon sx={{ mr: 1.5 }} /> : <PublicIcon sx={{ mr: 1.5 }} />}
+          {list?.share_on_popfeed ? 'Shared on Popfeed' : 'Share on Popfeed'}
         </MenuItem>
       </Menu>
       {listDialog}

@@ -1,0 +1,22 @@
+{
+  "lexicon": 1,
+  "id": "app.creditsroll.settings",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "literal:self",
+      "description": "Creditsroll app settings (private).",
+      "record": {
+        "type": "object",
+        "required": ["createdAt"],
+        "properties": {
+          "googletvHost": { "type": "string", "maxLength": 255, "description": "Google TV / ADB host." },
+          "googletvPort": { "type": "string", "maxLength": 32, "description": "Google TV / ADB port." },
+          "defaultPlayer": { "type": "string", "maxLength": 64, "description": "Default player/service type." },
+          "createdAt": { "type": "string", "format": "datetime" },
+          "updatedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}
