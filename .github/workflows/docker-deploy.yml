@@ -1,9 +1,6 @@
 name: Create and publish a Docker image
 # Image build uses pnpm via Corepack in the Dockerfile.
 on:
-  push:
-    branches:
-      - tthomas48/popfeed
   release:
     types: [published]
   workflow_dispatch:  # This allows you to manually trigger the workflow
@@ -41,7 +38,6 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latestpopfeed,enable=${{ github.ref == 'refs/heads/tthomas48/popfeed' }}
             type=raw,value=latest,enable=${{ github.event_name == 'release' }}
             type=ref,event=branch
             type=semver,pattern={{version}}
