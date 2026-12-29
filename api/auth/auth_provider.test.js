@@ -134,11 +134,26 @@ describe('AuthProvider (Atmosphere-only)', () => {
     await callRoute(routes.get['/auth/status'], req, res);
     expect(res.body.setupRequired).toBe(false);
     expect(res.body.hasAccounts).toBe(false);
+    expect(res.body.appName).toBe('Watchlist');
     await createAccount();
     const req2 = makeReq();
     const res2 = makeRes();
     await callRoute(routes.get['/auth/status'], req2, res2);
     expect(res2.body.hasAccounts).toBe(true);
+  });
+
+  test('status uses configured APP_NAME', async () => {
+    const prev = process.env.APP_NAME;
+    process.env.APP_NAME = 'My Movies';
+    try {
+      const req = makeReq();
+      const res = makeRes();
+      await callRoute(routes.get['/auth/status'], req, res);
+      expect(res.body.appName).toBe('My Movies');
+    } finally {
+      if (prev === undefined) delete process.env.APP_NAME;
+      else process.env.APP_NAME = prev;
+    }
   });
 
   test('requireLogin rejects when not authenticated', async () => {

@@ -74,6 +74,7 @@
     "@babel/preset-react": "8.0.1",
     "@eslint/eslintrc": "^3.3.7",
     "@eslint/js": "^9.39.5",
+    "@ngrok/ngrok": "^1.8.1",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
     "@types/qrcode": "1.5.5",

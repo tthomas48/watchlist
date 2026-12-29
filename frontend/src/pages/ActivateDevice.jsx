@@ -7,6 +7,7 @@ import {
 } from '@mui/material';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import Api from '../service/api';
+import useAppName from '../hooks/useAppName';
 
 const CLIENT_LABELS = {
   androidtv: 'Android TV',
@@ -23,6 +24,7 @@ function ActivateDevice() {
   const { userCode } = useParams();
   const navigate = useNavigate();
   const [done, setDone] = useState(null);
+  const appName = useAppName();
 
   const meQuery = useQuery({
     queryKey: ['auth-me'],
@@ -68,7 +70,7 @@ function ActivateDevice() {
       >
         <Paper variant="outlined" sx={{ p: 4, width: '100%', maxWidth: 420 }}>
           <Stack spacing={2} alignItems="center">
-            <Typography variant="h5">Watchlist</Typography>
+            <Typography variant="h5">{appName}</Typography>
             <Typography variant="h6">
               {done === 'approve' ? 'Device signed in' : 'Sign-in denied'}
             </Typography>
@@ -78,7 +80,7 @@ function ActivateDevice() {
                 : 'The device will not be signed in. You can close this page.'}
             </Typography>
             <Button variant="contained" onClick={() => navigate('/')}>
-              Back to Watchlist
+              {`Back to ${appName}`}
             </Button>
           </Stack>
         </Paper>
@@ -100,7 +102,7 @@ function ActivateDevice() {
     >
       <Paper variant="outlined" sx={{ p: 4, width: '100%', maxWidth: 420 }}>
         <Stack spacing={2} alignItems="center">
-          <Typography variant="h5">Watchlist</Typography>
+          <Typography variant="h5">{appName}</Typography>
           <Typography variant="h6">Sign in a device?</Typography>
 
           {deviceQuery.isLoading && (

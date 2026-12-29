@@ -28,10 +28,12 @@ import MessageContextWrapper from './context/MessageContext';
 import { WatchableEditProvider, useWatchableEdit } from './WatchableEditDialog';
 import { WatchableDetailProvider, useWatchableDetail } from './WatchableDetailDialog';
 import { defaultBrowseFilters } from './browseFilters';
+import useAppName from './hooks/useAppName';
 
 function AppTitle() {
   const { closeEdit } = useWatchableEdit();
   const { closeDetail } = useWatchableDetail();
+  const appName = useAppName();
 
   return (
     <Typography
@@ -45,6 +47,8 @@ function AppTitle() {
       }}
       sx={{
         flexShrink: 0,
+        width: { xs: '100%', sm: 'auto' },
+        textAlign: { xs: 'center', sm: 'left' },
         color: 'inherit',
         textDecoration: 'none',
         cursor: 'pointer',
@@ -53,7 +57,7 @@ function AppTitle() {
         },
       }}
     >
-      Watchlist
+      {appName}
     </Typography>
   );
 }
@@ -217,16 +221,30 @@ function App() {
                 sx={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 2,
-                  flexWrap: 'wrap',
-                  justifyContent: 'flex-end',
-                  ml: 'auto',
+                  gap: { xs: 1, sm: 2 },
+                  flexWrap: 'nowrap',
+                  justifyContent: { xs: 'stretch', sm: 'flex-end' },
+                  ml: { xs: 0, sm: 'auto' },
+                  width: { xs: '100%', sm: 'auto' },
+                  minWidth: 0,
                 }}
               >
-                <Box sx={{ minWidth: 160, maxWidth: 280 }}>
+                <Box sx={{
+                  flex: { xs: '1 1 0', sm: '0 0 auto' },
+                  minWidth: { xs: 0, sm: 160 },
+                  maxWidth: { xs: 'none', sm: 280 },
+                  width: { sm: 280 },
+                }}
+                >
                   <ListPicker list={list} setList={setList} />
                 </Box>
-                <Box sx={{ minWidth: 140, maxWidth: 220 }}>
+                <Box sx={{
+                  flex: { xs: '1 1 0', sm: '0 0 auto' },
+                  minWidth: { xs: 0, sm: 140 },
+                  maxWidth: { xs: 'none', sm: 220 },
+                  width: { sm: 220 },
+                }}
+                >
                   <PlayerPicker setPlayer={setPlayer} player={player} />
                 </Box>
                 <IconButton
@@ -237,6 +255,7 @@ function App() {
                   onClick={handleClick}
                   color="inherit"
                   edge="end"
+                  sx={{ flexShrink: 0 }}
                 >
                   <MenuIcon />
                 </IconButton>
