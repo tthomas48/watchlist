@@ -7,6 +7,25 @@ const { perAccountLimiter } = require('../rate_limit');
 const { metaDb } = require('../meta_db');
 const atproto = require('../atproto/oauth');
 const { encryptJson } = require('../atproto/crypto');
+const { tenantManager } = require('../tenants/manager');
+
+async function ensureDefaultList(accountId) {
+  try {
+    const tenant = await tenantManager().forAccount(accountId);
+    const count = await tenant.models.List.count();
+    if (count === 0) {
+      await tenant.models.List.create({
+        name: 'Watchlist',
+        description: null,
+        position: 1,
+        share_on_popfeed: false,
+      });
+      debug(`created default Watchlist for account ${accountId}`);
+    }
+  } catch (e) {
+    debug(`default list creation skipped for account ${accountId}: ${e.message}`);
+  }
+}
 
 function toPublicIdentity(row) {
   if (!row) return null;
@@ -243,6 +262,7 @@ function mountAtprotoRoutes(apiRouter, deps) {
 
       await regenerateSession(req);
       req.session.accountId = account.id;
+      await ensureDefaultList(account.id);
       debug(`Atmosphere login for account ${account.id} (${did})`);
       res.redirect(safeReturnTo || '/');
     } catch (e) {

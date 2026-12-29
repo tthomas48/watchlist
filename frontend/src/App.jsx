@@ -4,14 +4,16 @@ import {
   Navigate,
   Outlet,
   useLocation,
+  useNavigate,
 } from 'react-router-dom';
 import {
   Typography, Toolbar, Container, AppBar, IconButton, Menu, MenuItem, Box,
-  ToggleButton, ToggleButtonGroup, Tooltip,
+  ToggleButton, ToggleButtonGroup, Tooltip, Button,
 } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import Grid from '@mui/material/Grid';
 import MenuIcon from '@mui/icons-material/Menu';
+import LogoutIcon from '@mui/icons-material/Logout';
 import Api from './service/api';
 import ListPicker from './ListPicker';
 import PlayerPicker from './PlayerPicker';
@@ -117,6 +119,7 @@ function useAuthBootstrap() {
 
 function App() {
   const auth = useAuthBootstrap();
+  const navigate = useNavigate();
   const [anchorEl, setAnchorEl] = useState(null);
   const open = Boolean(anchorEl);
   const handleClick = (event) => {
@@ -124,6 +127,14 @@ function App() {
   };
   const handleClose = () => {
     setAnchorEl(null);
+  };
+  const handleLogout = async () => {
+    try {
+      await Api.logout();
+    } catch (e) {
+      // ignore; still clear local session by navigating
+    }
+    navigate('/login', { replace: true });
   };
 
   const [list, setList] = useLocalStorage(listStorageKey, '');
@@ -294,6 +305,16 @@ function App() {
                   </MenuItem>
                   )}
                   <StreamingSettingsMenuItem onMenuClose={handleClose} />
+                  <MenuItem onClick={handleClose}>
+                    <Button
+                      aria-label="logout"
+                      color="secondary"
+                      onClick={handleLogout}
+                      startIcon={<LogoutIcon />}
+                    >
+                      Logout
+                    </Button>
+                  </MenuItem>
                 </Menu>
               </Box>
             </Toolbar>

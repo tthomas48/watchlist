@@ -10,11 +10,28 @@ function PlayButton({
   const messageContext = useContext(MessageContext);
   const api = new Api(messageContext);
   const playAction = async () => {
-    const result = await api.play(player, id);
-    if (player !== 'browser') {
+    if (player === 'browser') {
+      // Open synchronously to preserve the user-gesture context (avoids popup blockers),
+      // then navigate the window once the API returns the target URL.
+      const win = window.open('', 'watchlist_view_window');
+      try {
+        const result = await api.play(player, id);
+        if (result?.uri) {
+          if (win) {
+            win.location = result.uri;
+          } else {
+            window.open(result.uri, 'watchlist_view_window');
+          }
+        } else if (win) {
+          win.close();
+        }
+      } catch (e) {
+        if (win && !win.closed) win.close();
+        throw e;
+      }
       return;
     }
-    window.open(result.uri, 'watchlist_view_window', 'noreferrer');
+    await api.play(player, id);
   };
 
   return (
