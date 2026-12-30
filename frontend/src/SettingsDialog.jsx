@@ -6,7 +6,6 @@ import {
   Dialog, DialogTitle, DialogContent, Tab, Tabs, MenuItem, Button,
 } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
-import Settings from './Settings';
 import MoodsSettings from './MoodsSettings';
 import PeopleSettings from './PeopleSettings';
 import AccountSettings from './AccountSettings';
@@ -40,7 +39,7 @@ export function SettingsProvider({ children }) {
   useEffect(() => {
     if (!atproto) return;
     if (atproto === 'confirm' || atproto === 'linked' || atproto === 'error') {
-      openDialog(3);
+      openDialog(2);
     }
   }, [atproto, openDialog]);
 
@@ -77,14 +76,9 @@ export function SettingsProvider({ children }) {
               aria-controls="settings-tabpanel-1"
             />
             <Tab
-              label="Remote ADB"
+              label="Account"
               id="settings-tab-2"
               aria-controls="settings-tabpanel-2"
-            />
-            <Tab
-              label="Account"
-              id="settings-tab-3"
-              aria-controls="settings-tabpanel-3"
             />
           </Tabs>
         </DialogTitle>
@@ -116,14 +110,6 @@ export function SettingsProvider({ children }) {
           <TabPanel
             value={tab}
             index={2}
-            idBase="settings"
-            sx={{ pt: 1, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
-          >
-            <Settings onClose={closeDialog} embedded />
-          </TabPanel>
-          <TabPanel
-            value={tab}
-            index={3}
             idBase="settings"
             sx={{ pt: 1, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
           >

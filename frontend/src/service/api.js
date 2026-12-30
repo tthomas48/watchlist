@@ -223,25 +223,6 @@ class Api {
     return this.handleResponse(res);
   }
 
-  async getSettings() {
-    const res = await fetch('/api/settings', {
-      withCredentials: true,
-    });
-    return this.handleResponse(res);
-  }
-
-  async saveSettings(settings) {
-    const res = await fetch('/api/settings', {
-      method: 'POST',
-      withCredentials: true,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(settings),
-    });
-    return this.handleResponse(res);
-  }
-
   async getMoods() {
     const res = await fetch('/api/moods', { withCredentials: true });
     return this.handleResponse(res);
