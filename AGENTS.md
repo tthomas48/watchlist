@@ -3,9 +3,9 @@
 ## Project Overview
 Personal watchlist web app integrating with Trakt.tv: syncs your watchlist, checks
 streaming availability (Netflix, Prime, Max, etc.), supports voting sessions
-(swipe-to-pick), posters cached locally, genres/moods browsing, and playback launch
-in a browser or on a Google TV / Android device via ADB. The same JSON API also
-serves a companion TV app.
+(swipe-to-pick), posters cached locally, genres/moods browsing, and playback
+launch in a browser (native Google TV / Android apps can request device launch
+params via the API). The same JSON API also serves a companion TV app.
 
 ## Stack
 - **Runtime:** Node.js 24 (pinned via `.nvmrc`; `devEngines` auto-downloads)
@@ -14,7 +14,7 @@ serves a companion TV app.
 - **Backend:** Express 5, Sequelize 6 + `sequelize-cli`, SQLite (`data/watchlist.sqlite`),
   Passport (Trakt OAuth), `vite-express` serving the SPA from the same server
 - **Frontend:** React 19, React Router 7, MUI 9 + Emotion, TanStack Query 5, Vite 8
-- **External APIs:** Trakt.tv, streaming-availability (RapidAPI), `@devicefarmer/adbkit`
+- **External APIs:** Trakt.tv, streaming-availability (RapidAPI)
 - **Tests:** Jest 30 (node + jsdom projects) · **Lint:** ESLint 10 flat config, airbnb-base
 
 ## Commands
@@ -32,8 +32,8 @@ serves a companion TV app.
 - `index.js` / `server.js` — entry point and Express wiring; API mounted at `/api`
 - `api/` — backend route controllers and services (`api/api.js` is the main controller;
   route modules export `mountXRoutes(apiRouter, deps)`; services export named functions)
-- `receiver/` — playback layer: ADB/Google TV control, `factory.js` singleton, and
-  `providers/` with one module per streaming service
+- `receiver/` — playback layer: receiver factory + `providers/` with one module
+  per streaming service (URL resolution and Android intent params)
 - `models/` — Sequelize models; auto-loaded by `models/index.js` (skips `*.test.js`)
 - `migrations/` — Sequelize migrations (`YYYYMMDDHHMMSS-kebab-name.js`)
 - `frontend/src/` — React SPA (~40 `.jsx` components; `service/api.js` API client)

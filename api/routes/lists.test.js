@@ -273,7 +273,7 @@ describe('list CRUD', () => {
       list_id: list.id,
       status: 'active',
       phase: 'voting',
-      service_type: 'adb-googletv',
+      service_type: 'browser',
       expires_at: expiresAt,
     });
     await fixture.meta.models.VoteCodeIndex.create({

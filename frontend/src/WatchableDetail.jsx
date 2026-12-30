@@ -77,7 +77,6 @@ function StreamingOptionList({ options, emptyLabel }) {
 
 export function WatchableDetailContent({
   item,
-  player,
   onEdit,
   onClose,
   onItemUpdated,
@@ -368,7 +367,7 @@ export function WatchableDetailContent({
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2, gap: 1, flexWrap: 'wrap' }}>
-        <PlayButton player={player} id={item.id} disabled={!item.web_url} />
+        <PlayButton id={item.id} disabled={!item.web_url} />
         <TrailerButton
           id={item.id}
           trailerUrl={item.trailer_url}

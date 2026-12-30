@@ -8,21 +8,7 @@ import Api from './service/api';
 import { useWatchableEdit } from './WatchableEditDialog';
 import WatchableDetailContent from './WatchableDetail';
 
-const PLAYER_STORAGE_KEY = 'watchlist.player';
-
 const WatchableDetailContext = createContext(null);
-
-function readStoredPlayer() {
-  try {
-    const saved = localStorage.getItem(PLAYER_STORAGE_KEY);
-    if (saved === null) {
-      return '';
-    }
-    return JSON.parse(saved) || '';
-  } catch {
-    return '';
-  }
-}
 
 export function useWatchableDetail() {
   const ctx = useContext(WatchableDetailContext);
@@ -52,7 +38,7 @@ export function WatchableDeepLink() {
           return;
         }
         if (data?.watchable) {
-          openDetail(data.watchable, readStoredPlayer());
+          openDetail(data.watchable);
         }
       } catch {
         // Api already surfaces errors via MessageContext when available
@@ -74,9 +60,9 @@ export function WatchableDetailProvider({ children }) {
   const [detail, setDetail] = useState(null);
   const { openEdit } = useWatchableEdit();
 
-  const openDetail = useCallback((item, player = '') => {
+  const openDetail = useCallback((item) => {
     if (item != null && item.id != null) {
-      setDetail({ item, player: player || '' });
+      setDetail({ item });
     }
   }, []);
 
@@ -113,7 +99,6 @@ export function WatchableDetailProvider({ children }) {
           <WatchableDetailContent
             key={detail.item.id}
             item={detail.item}
-            player={detail.player}
             onEdit={handleEdit}
             onClose={closeDetail}
             onItemUpdated={(next) => {

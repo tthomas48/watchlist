@@ -9,25 +9,16 @@ describe('settingsMapper', () => {
   });
 
   test('maps local row to record', () => {
-    const record = toRecord({ googletv_host: '192.168.1.2', googletv_port: '5555', createdAt: '2026-01-01T00:00:00.000Z' });
+    const record = toRecord({ createdAt: '2026-01-01T00:00:00.000Z' });
     expect(record.$type).toBe(COLLECTION);
-    expect(record.googletvHost).toBe('192.168.1.2');
-    expect(record.googletvPort).toBe('5555');
     expect(record.createdAt).toBe('2026-01-01T00:00:00.000Z');
     expect(record.updatedAt).toEqual(expect.any(String));
+    expect(record).not.toHaveProperty('googletvHost');
+    expect(record).not.toHaveProperty('googletvPort');
   });
 
-  test('omits empty host/port', () => {
-    const record = toRecord({ googletv_host: '', googletv_port: null });
-    expect(record.googletvHost).toBeUndefined();
-    expect(record.googletvPort).toBeUndefined();
-  });
-
-  test('maps record to local fields', () => {
-    expect(fromRecord({ googletvHost: 'host', googletvPort: '1234' })).toEqual({
-      googletv_host: 'host',
-      googletv_port: '1234',
-    });
+  test('maps record to local fields (tolerates legacy ADB fields)', () => {
+    expect(fromRecord({ googletvHost: 'host', googletvPort: '1234' })).toEqual({});
   });
 
   test('fromRecord returns null for invalid input', () => {

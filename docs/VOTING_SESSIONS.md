@@ -21,7 +21,7 @@ Jackbox-style voting for a Trakt playlist. Phones join via URL; the host (web or
 {
   "trakt_list_id": "12345",
   "trakt_list_user_slug": "username",
-  "service_type": "adb-googletv"
+  "service_type": "browser"
 }
 ```
 
@@ -31,7 +31,7 @@ Optional feel-like pool subset (see [FEEL_LIKE_BROWSING.md](./FEEL_LIKE_BROWSING
 {
   "trakt_list_id": "12345",
   "trakt_list_user_slug": "username",
-  "service_type": "adb-googletv",
+  "service_type": "browser",
   "use_list_filters": true,
   "genre": "comedy",
   "mood": "comfort",
@@ -68,7 +68,7 @@ Returns lobby, active, final, and complete state. Poll every ~5s during play —
   "joinUrl": "https://your-host/vote/ABC123",
   "status": "active",
   "phase": "round1",
-  "serviceType": "adb-googletv",
+  "serviceType": "browser",
   "participants": [{ "id": "uuid", "displayName": "Alice" }],
   "currentCandidate": {
     "id": 42,

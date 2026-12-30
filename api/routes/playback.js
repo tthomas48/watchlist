@@ -2,19 +2,18 @@ const debug = require('debug')('watchlist:api');
 const spaceSync = require('../atproto/space_sync');
 
 /**
- * Playback, remote, notifications, and logout routes.
+ * Playback, notifications, and logout routes.
  *
  * @param {import('express').Router} apiRouter
  * @param {{
  *   authProvider: object,
- *   receivers: object,
  *   playWatchable: Function,
  *   handleError: Function
  * }} deps
  */
 function mountPlaybackRoutes(apiRouter, deps) {
   const {
-    authProvider, receivers, playWatchable, handleError,
+    authProvider, playWatchable, handleError,
   } = deps;
 
   apiRouter.get('/logout', (req, res) => {
@@ -69,19 +68,6 @@ function mountPlaybackRoutes(apiRouter, deps) {
     } catch (e) {
       handleError(res, e);
     }
-  });
-
-  apiRouter.post('/remote/:service_type/:button', authProvider.requireLogin, async (req, res) => {
-    const { button } = req.params;
-    const serviceType = req.params.service_type;
-
-    const providerFactory = await receivers.forAccount(
-      req.account.id,
-      req.tenant.models,
-    );
-    const provider = providerFactory.getReceiver(serviceType);
-    await provider.pushButton(button);
-    res.status(200).json('ok');
   });
 }
 

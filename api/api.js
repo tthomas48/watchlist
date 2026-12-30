@@ -178,7 +178,6 @@ class Api {
     });
     mountSettingsRoutes(apiRouter, {
       authProvider: this.authProvider,
-      receivers: this.receivers,
       handleError,
     });
     mountStreamingRoutes(apiRouter, {

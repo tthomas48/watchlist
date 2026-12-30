@@ -41,7 +41,7 @@ Deliverable: finalized data-classification table + lexicon drafts.
 Create `lexicons/`:
 
 - [ ] `app.creditsroll.library` (space type, `literal:self`, collections list)
-- [ ] `app.creditsroll.settings` (googletv host/port, default player/UI defaults as needed)
+- [ ] `app.creditsroll.settings` (app/UI defaults as needed)
 - [ ] `app.creditsroll.streamingPrefs` (country, directServiceIds, addonsByHost, receiversEnabled)
 - [ ] `app.creditsroll.moodMap` (moods + genre->mood mappings)
 - [ ] `app.creditsroll.listPrefs` (shareOnPopfeed, view mode/sort overrides, published list link, local list key)

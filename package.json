@@ -1,7 +1,7 @@
 {
   "name": "watchlist",
   "version": "5.0.0",
-  "description": "Self-hostable multi-account watchlist: local lists, streaming availability, swipe-to-vote picking, and Google TV playback (Trakt is read-only search/metadata).",
+  "description": "Self-hostable multi-account watchlist: local lists, streaming availability, swipe-to-vote picking, and playback (Trakt is read-only search/metadata).",
   "main": "index.js",
   "packageManager": "pnpm@11.10.0",
   "engines": {
@@ -22,7 +22,6 @@
     "@atproto/lex": "0.1.5",
     "@atproto/lex-space": "0.2.0",
     "@atproto/oauth-client-node": "0.6.1",
-    "@devicefarmer/adbkit": "^4.0.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@fontsource/roboto": "^5.3.0",

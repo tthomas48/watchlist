@@ -2,6 +2,10 @@ const debug = require('debug')('watchlist:receiver:androidtv');
 const ProviderFactory = require('./providers/factory');
 const { unsupportedStreamingUrlError } = require('./unsupported_streaming_url');
 
+/**
+ * Device-launch receiver: resolves a watch URL into Android intent params so a
+ * native Google TV / Android app can launch it locally (no server-side ADB).
+ */
 class GoogleTV {
   async init() {
     // NOOP;
@@ -20,10 +24,6 @@ class GoogleTV {
     params.result = true;
     debug(`Returning params ${JSON.stringify(params)}`);
     return params;
-  }
-
-  async pushButton() {
-    // NOOP;
   }
 }
 module.exports = GoogleTV;

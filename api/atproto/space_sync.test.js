@@ -31,7 +31,7 @@ describe('space_sync', () => {
 
   test('syncSettings is no-op when disabled', async () => {
     delete process.env.ATPROTO_SPACES_ENABLED;
-    await expect(syncSettings({ row: { googletv_host: 'h' } })).resolves.toEqual({ skipped: true, reason: 'spaces-disabled' });
+    await expect(syncSettings({ row: {} })).resolves.toEqual({ skipped: true, reason: 'spaces-disabled' });
   });
 
   test('syncStreamingPrefs is no-op when disabled', async () => {
