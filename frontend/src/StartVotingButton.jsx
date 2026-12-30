@@ -10,14 +10,14 @@ import Api from './service/api';
 import { MessageContext } from './context/MessageContext';
 import { hasActiveBrowseFilters, browseFiltersToQuery } from './browseFilters';
 
-function StartVotingButton({ list, player, filters }) {
+function StartVotingButton({ list, filters }) {
   const messageContext = useContext(MessageContext);
   const api = new Api(messageContext);
   const navigate = useNavigate();
   const filtersActive = hasActiveBrowseFilters(filters);
   const [onlyFiltered, setOnlyFiltered] = useState(true);
 
-  const serviceType = player || 'adb-googletv';
+  const serviceType = 'browser';
 
   const createSession = useMutation({
     mutationFn: async () => {

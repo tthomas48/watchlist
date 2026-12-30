@@ -2,7 +2,7 @@ const {
   Model,
 } = require('sequelize');
 
-module.exports = (sequelize, DataTypes) => {
+module.exports = (sequelize) => {
   class Settings extends Model {
     /**
      * Helper method for defining associations.
@@ -13,10 +13,7 @@ module.exports = (sequelize, DataTypes) => {
       // define association here
     }
   }
-  Settings.init({
-    googletv_host: DataTypes.STRING,
-    googletv_port: DataTypes.STRING,
-  }, {
+  Settings.init({}, {
     sequelize,
     modelName: 'Settings',
   });

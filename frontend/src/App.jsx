@@ -14,11 +14,9 @@ import Grid from '@mui/material/Grid';
 import MenuIcon from '@mui/icons-material/Menu';
 import Api from './service/api';
 import ListPicker from './ListPicker';
-import PlayerPicker from './PlayerPicker';
 import CheckEpisodesButton from './CheckEpisodesButton';
 import { StreamingSettingsProvider, StreamingSettingsMenuItem } from './StreamingSettingsDialog';
 import ShowHiddenButton from './ShowHiddenButton';
-import ReconnectButton from './ReconnectButton';
 import SortPicker from './SortPicker';
 import BrowseFilterSummary from './BrowseFilterSummary';
 import AddItem from './AddItem';
@@ -59,7 +57,6 @@ function AppTitle() {
 }
 
 const listStorageKey = 'watchlist.trakt_list';
-const localStorageKey = 'watchlist.player';
 const hiddenStorageKey = 'watchlist.hidden';
 const sortStorageKey = 'watchlist.sort';
 const filtersStorageKey = 'watchlist.browseFilters';
@@ -123,7 +120,6 @@ function App() {
   };
 
   const [list, setList] = useLocalStorage(listStorageKey, '');
-  const [player, setPlayer] = useLocalStorage(localStorageKey, '');
   const [sort, setSort] = useLocalStorage(sortStorageKey, '');
   const [showHidden, setShowHidden] = useLocalStorage(hiddenStorageKey, false);
   const [browseFilters, setBrowseFilters] = useLocalStorage(
@@ -226,9 +222,6 @@ function App() {
                 <Box sx={{ minWidth: 160, maxWidth: 280 }}>
                   <ListPicker list={list} setList={setList} />
                 </Box>
-                <Box sx={{ minWidth: 140, maxWidth: 220 }}>
-                  <PlayerPicker setPlayer={setPlayer} player={player} />
-                </Box>
                 <IconButton
                   id="basic-button"
                   aria-controls={open ? 'basic-menu' : undefined}
@@ -263,17 +256,12 @@ function App() {
                       handleClose();
                     }}
                   >
-                    <StartVotingButton list={list} player={player} filters={browseFilters} />
+                    <StartVotingButton list={list} filters={browseFilters} />
                   </MenuItem>
                   <MenuItem onClick={handleClose}>
                     <ShowHiddenButton showHidden={showHidden}
                       setShowHidden={setShowHidden}></ShowHiddenButton>
                   </MenuItem>
-                  {player !== 'adb-googletv' ? null : (
-                  <MenuItem onClick={handleClose}>
-                    <ReconnectButton player={player}></ReconnectButton>
-                  </MenuItem>
-                  )}
                   <StreamingSettingsMenuItem onMenuClose={handleClose} />
                 </Menu>
               </Box>
@@ -341,7 +329,7 @@ function App() {
           <Grid container spacing={2} className="App">
             <Grid size={12}>
               <Outlet context={{
-                list, player, showHidden, sort, browseFilters, setBrowseFilters,
+                list, showHidden, sort, browseFilters, setBrowseFilters,
               }}
               />
             </Grid>

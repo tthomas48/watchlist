@@ -1,18 +1,17 @@
 const debug = require('debug')('watchlist:receiver:factory');
-const Adb = require('./adb');
 const GoogleTV = require('./googletv');
 const Redirect = require('./redirect');
 const ProviderFactory = require('./providers/factory');
 
 /**
- * One receiver set (adb / device / redirect) per instance. The per-account
- * registry (api/receivers/registry.js) instantiates one per tenant so each
- * account's GoogleTV connection is independent.
+ * One receiver set (device / redirect) per instance. The per-account
+ * registry (api/receivers/registry.js) instantiates one per tenant.
+ * `device-googletv` returns Android intent params for a native app to launch;
+ * browser/default uses redirect (the web client opens the URL itself).
  */
 class ReceiverFactory {
   constructor() {
     this.receivers = {
-      adb: new Adb(),
       googletv: new GoogleTV(),
       redirect: new Redirect(),
     };
@@ -46,10 +45,9 @@ class ReceiverFactory {
 
   getReceiver(name) {
     switch (name) {
-      case 'adb-googletv':
-        return this.receivers.adb;
       case 'device-googletv':
         return this.receivers.googletv;
+      case 'browser':
       default:
         return this.receivers.redirect;
     }

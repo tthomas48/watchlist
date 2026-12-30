@@ -131,7 +131,7 @@ called):
 - **Password logins.** Removed by design (phase 1). If ever reintroduced, they
   would arrive as an optional factor requiring passkey step-up — a design that
   was planned and dropped in favor of going fully passwordless.
-- **Cloud ADB.** GoogleTV-over-ADB remains local-network-only (server on the
+- **Cloud device control.** Direct LAN device control remains local-network-only (server on the
   same LAN). A dial-home agent is a separate future project (already hinted in
   `TODO.md`).
 - **Per-user Streaming Availability (MotN) keys.** Out of scope; see the note in

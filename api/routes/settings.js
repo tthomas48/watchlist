@@ -8,13 +8,13 @@ const {
 } = require('../moods_service');
 
 /**
- * Settings, moods/genres, reconnect, and capabilities routes.
+ * Settings, moods/genres, and capabilities routes.
  *
  * @param {import('express').Router} apiRouter
- * @param {{ authProvider: object, receivers: object, handleError: Function }} deps
+ * @param {{ authProvider: object, handleError: Function }} deps
  */
 function mountSettingsRoutes(apiRouter, deps) {
-  const { authProvider, receivers, handleError } = deps;
+  const { authProvider, handleError } = deps;
 
   apiRouter.get('/capabilities', authProvider.requireLogin, async (req, res) => {
     res.json(await getCapabilities());
@@ -33,26 +33,18 @@ function mountSettingsRoutes(apiRouter, deps) {
         }
       }
       const settings = await req.models.Settings.findOne();
-      res.json(settings);
+      res.json(settings || {});
     } catch (e) {
       handleError(res, e);
     }
   });
 
   apiRouter.post('/settings', authProvider.requireLogin, async (req, res) => {
-    const newSettings = req.body;
     let settings = await req.models.Settings.findOne();
     if (!settings) {
-      settings = req.models.Settings.build({
-        googletv_host: newSettings.googletv_host,
-        googletv_port: newSettings.googletv_port,
-      });
-    } else {
-      settings.googletv_host = newSettings.googletv_host;
-      settings.googletv_port = newSettings.googletv_port;
+      settings = req.models.Settings.build({});
     }
     const saved = await settings.save();
-    await receivers.updateForAccount(req.account.id, req.tenant.models, saved);
     // S3 space sync (no-op when ATPROTO_SPACES_ENABLED is not true).
     await spaceSync.syncSettings({ accountId: req.account.id, row: saved, models: req.models });
     res.json(saved);
@@ -116,16 +108,6 @@ function mountSettingsRoutes(apiRouter, deps) {
       }
       handleError(res, e);
     }
-  });
-
-  apiRouter.post('/reconnect', authProvider.requireLogin, async (req, res) => {
-    const settings = await req.models.Settings.findOne();
-    if (!settings) {
-      res.status(500).json({ error: 'player has not been configured' });
-      return;
-    }
-    await receivers.updateForAccount(req.account.id, req.tenant.models, settings);
-    res.json({});
   });
 }
 

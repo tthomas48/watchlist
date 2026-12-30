@@ -246,7 +246,7 @@ class VoteSessionService {
   }
 
   async createSession({
-    listId, serviceType = 'adb-googletv',
+    listId, serviceType = 'browser',
     genre = null, mood = null, decade = null, media_type: mediaType = null, q = null,
     personId = null,
     video_store: videoStore = false,

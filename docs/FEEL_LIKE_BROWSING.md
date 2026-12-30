@@ -93,7 +93,7 @@ Vote create body (additive):
 {
   "trakt_list_id": "...",
   "trakt_list_user_slug": "...",
-  "service_type": "adb-googletv",
+  "service_type": "browser",
   "use_list_filters": true,
   "genre": "comedy",
   "mood": "comfort",

@@ -1,8 +1,5 @@
-/* eslint-disable no-unused-vars */
-const ProviderFactory = require('./providers/factory');
-
 class Redirect {
-  async init(settings) {
+  async init() {
     // NOOP;
   }
 
@@ -10,13 +7,9 @@ class Redirect {
     // NOOP;
   }
 
-  async play(uri) {
+  async play() {
     // NOOP - happens on the frontend
     return { result: true, output: '' };
-  }
-
-  async pushButton(button) {
-    // NOOP;
   }
 }
 module.exports = Redirect;

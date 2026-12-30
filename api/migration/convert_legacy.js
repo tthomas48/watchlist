@@ -422,10 +422,7 @@ async function convertLegacyInstall({
 
     const settings = (await selectAll(legacy, 'SELECT * FROM Settings LIMIT 1'))[0];
     if (settings) {
-      await models.Settings.create({
-        googletv_host: settings.googletv_host,
-        googletv_port: settings.googletv_port,
-      });
+      await models.Settings.create({});
     }
 
     const access = (await selectAll(legacy, 'SELECT * FROM UserStreamingAccess LIMIT 1'))[0];

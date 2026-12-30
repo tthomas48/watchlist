@@ -7,7 +7,6 @@ import {
 } from '@mui/material';
 import StreamIcon from '@mui/icons-material/Stream';
 import StreamingAccess from './StreamingAccess';
-import Settings from './Settings';
 import MoodsSettings from './MoodsSettings';
 import PeopleSettings from './PeopleSettings';
 import AccountSettings from './AccountSettings';
@@ -52,7 +51,7 @@ export function StreamingSettingsProvider({ children }) {
     const atproto = searchParams.get('atproto');
     if (!atproto) return;
     if (atproto === 'confirm' || atproto === 'linked' || atproto === 'error') {
-      openDialog(4);
+      openDialog(3);
     }
   }, [searchParams, openDialog]);
 
@@ -84,24 +83,19 @@ export function StreamingSettingsProvider({ children }) {
               aria-controls="streaming-settings-tabpanel-0"
             />
             <Tab
-              label="Google TV"
+              label="Moods"
               id="streaming-settings-tab-1"
               aria-controls="streaming-settings-tabpanel-1"
             />
             <Tab
-              label="Moods"
+              label="People"
               id="streaming-settings-tab-2"
               aria-controls="streaming-settings-tabpanel-2"
             />
             <Tab
-              label="People"
+              label="Account"
               id="streaming-settings-tab-3"
               aria-controls="streaming-settings-tabpanel-3"
-            />
-            <Tab
-              label="Account"
-              id="streaming-settings-tab-4"
-              aria-controls="streaming-settings-tabpanel-4"
             />
           </Tabs>
         </DialogTitle>
@@ -110,15 +104,12 @@ export function StreamingSettingsProvider({ children }) {
             <StreamingAccess onClose={closeDialog} embedded />
           </TabPanel>
           <TabPanel value={tab} index={1}>
-            <Settings onClose={closeDialog} embedded />
-          </TabPanel>
-          <TabPanel value={tab} index={2}>
             <MoodsSettings onClose={closeDialog} embedded />
           </TabPanel>
-          <TabPanel value={tab} index={3}>
+          <TabPanel value={tab} index={2}>
             <PeopleSettings onClose={closeDialog} embedded />
           </TabPanel>
-          <TabPanel value={tab} index={4}>
+          <TabPanel value={tab} index={3}>
             <AccountSettings onClose={closeDialog} embedded />
           </TabPanel>
         </DialogContent>
@@ -132,7 +123,7 @@ export function StreamingSettingsMenuItem({ onMenuClose }) {
   return (
     <MenuItem disableRipple sx={{ py: 0.5 }}>
       <Button
-        aria-label="streaming and Google TV settings"
+        aria-label="streaming settings"
         color="primary"
         fullWidth
         startIcon={<StreamIcon />}

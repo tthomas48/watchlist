@@ -105,7 +105,7 @@ function mountVoteSessionRoutes(apiRouter, deps) {
       const service = new VoteSessionService({ models: req.tenant.models });
       const session = await service.createSession({
         listId: parsedListId,
-        serviceType: serviceType || 'adb-googletv',
+        serviceType: serviceType || 'browser',
         genre: genre || null,
         mood: mood || null,
         decade: decade != null && decade !== '' ? Number(decade) : null,

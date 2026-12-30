@@ -13,14 +13,14 @@ describe('streamingPrefsMapper', () => {
       country: 'us',
       directServiceIds: '["netflix","hulu"]',
       addonsByHost: '{"prime":["channel1"]}',
-      receiversEnabled: '{"adb-googletv":true}',
+      receiversEnabled: '{"browser":true}',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
     expect(record.$type).toBe(COLLECTION);
     expect(record.country).toBe('us');
     expect(record.directServiceIds).toEqual(['netflix', 'hulu']);
     expect(record.addonsByHost).toEqual({ prime: ['channel1'] });
-    expect(record.receiversEnabled).toEqual({ 'adb-googletv': true });
+    expect(record.receiversEnabled).toEqual({ browser: true });
     expect(record.createdAt).toBe('2026-01-01T00:00:00.000Z');
   });
 
