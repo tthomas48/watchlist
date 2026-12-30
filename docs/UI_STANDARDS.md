@@ -22,7 +22,11 @@ Related: [BUSINESS_LOGIC.md](./BUSINESS_LOGIC.md) (product rules), `AGENTS.md`
 
 ## Theme & visual tokens
 
+<<<<<<< HEAD
 - Use theme tokens, not hardcoded colors. Common tokens:
+=======
+- Use theme tokens, not hardcoded colors/sizes. Common tokens:
+>>>>>>> b3cd276 (add ui standards)
   - `primary.main` / `primary.dark` — pink accent (actions, selected state).
   - `secondary.main` — muted green.
   - `background.default` (`#000000`) / `background.paper` (`#1e1e1e`) — surfaces.
@@ -67,10 +71,15 @@ Related: [BUSINESS_LOGIC.md](./BUSINESS_LOGIC.md) (product rules), `AGENTS.md`
   dialogs). Reuse/share one `TabPanel` pattern rather than copying variants.
 - **Buttons:** use `Button` for labeled actions and `IconButton` for icon-only
   actions. Every icon-only button must have an `aria-label` (or visible tooltip
+<<<<<<< HEAD
   text that provides the accessible name). Use MUI's default button casing
   (uppercase) for action/menu buttons; do not add `textTransform: 'none'` unless
   there is a specific, established exception. Keep label text style consistent
   within a surface (menu items use short action labels).
+=======
+  text that provides the accessible name). Use `textTransform: 'none'` only where
+  the existing UI calls for sentence case labels.
+>>>>>>> b3cd276 (add ui standards)
 - **Chips:** use for compact selectable/filter state (see `BrowseFilterDialog.jsx`);
   reflect selection with `color`/`variant`, not custom colors.
 - **Loading/empty/error states:** render an explicit state (`CircularProgress`,
