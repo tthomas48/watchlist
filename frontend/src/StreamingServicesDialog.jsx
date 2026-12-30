@@ -2,24 +2,12 @@ import {
   createContext, useContext, useState, useMemo, useCallback,
 } from 'react';
 import {
-  Dialog, DialogTitle, DialogContent, Tab, Tabs, Box, MenuItem, Button,
+  Dialog, DialogTitle, DialogContent, Tab, Tabs, MenuItem, Button,
 } from '@mui/material';
 import StreamIcon from '@mui/icons-material/Stream';
 import StreamingAccess from './StreamingAccess';
 
 const StreamingServicesContext = createContext(null);
-
-function TabPanel({ children, value, index }) {
-  return (
-    <div
-      role="tabpanel"
-      hidden={value !== index}
-      id={`streaming-services-tabpanel-${index}`}
-    >
-      {value === index ? <Box sx={{ pt: 1 }}>{children}</Box> : null}
-    </div>
-  );
-}
 
 export function useStreamingServicesDialog() {
   const ctx = useContext(StreamingServicesContext);

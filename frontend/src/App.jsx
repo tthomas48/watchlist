@@ -376,7 +376,7 @@ function App() {
           </Container>
         </AppBar>
         <Box sx={{ bgcolor: 'background.default', p: 1 }}>
-          <Grid container spacing={2} className="App">
+          <Grid container spacing={2}>
             <Grid size={12}>
               <Outlet context={{
                 list,

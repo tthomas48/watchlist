@@ -1,7 +1,3 @@
-.MuiStack-root, .MuiFormControl-root {
-  width: 100%;
-  flex-grow: 1;
-}
 .hiddenOverflow {
   overflow: hidden;
   white-space: nowrap;

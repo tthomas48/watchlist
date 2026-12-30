@@ -111,7 +111,7 @@ function PeopleMultiSelect({
         );
       })}
       renderInput={(params) => (
-        <TextField {...params} variant="standard" label={label} />
+        <TextField {...params} variant="standard" label={label} fullWidth />
       )}
     />
   );

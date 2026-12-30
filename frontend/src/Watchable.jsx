@@ -17,41 +17,13 @@ import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import PeopleMultiSelect from './PeopleMultiSelect';
 import DialogTabActions from './DialogTabActions';
+import TabPanel from './TabPanel';
 
 const genreFilter = createFilterOptions();
-
-function a11yProps(index) {
-  return {
-    id: `simple-tab-${index}`,
-    'aria-controls': `simple-tabpanel-${index}`,
-  };
-}
 
 function canDeleteWatchable(item) {
   // Phase 2: deletion is purely local — every row can be removed.
   return Boolean(item);
-}
-
-function CustomTabPanel(props) {
-  const {
-    children, value, index, ...other
-  } = props;
-
-  return (
-    <div
-      role="tabpanel"
-      hidden={value !== index}
-      id={`simple-tabpanel-${index}`}
-      aria-labelledby={`simple-tab-${index}`}
-      {...other}
-    >
-      {value === index && (
-        <Box>
-          {children}
-        </Box>
-      )}
-    </div>
-  );
 }
 
 export function WatchableEditor({ id, onClose }) {
@@ -271,25 +243,37 @@ export function WatchableEditor({ id, onClose }) {
       >
         <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2 }}>
           <Tabs value={tabIndex} onChange={handleTabChange} aria-label="watchable edit tabs">
-            <Tab label="General" {...a11yProps(0)} />
-            {data.watchable.media_type === 'show' && <Tab label="Episodes" {...a11yProps(1)} />}
+            <Tab
+              label="General"
+              id="watchable-editor-tab-0"
+              aria-controls="watchable-editor-tabpanel-0"
+            />
+            {data.watchable.media_type === 'show' && (
+              <Tab
+                label="Episodes"
+                id="watchable-editor-tab-1"
+                aria-controls="watchable-editor-tabpanel-1"
+              />
+            )}
           </Tabs>
         </Box>
-        <CustomTabPanel value={tabIndex} index={0}>
+        <TabPanel value={tabIndex} index={0} idBase="watchable-editor">
           <form id="watchable-edit-form" onSubmit={handleSubmit(mutate)}>
             <Stack
               direction="column"
               justifyContent="flex-start"
-              alignItems="flex-start"
+              alignItems="stretch"
               spacing={2}
+              sx={{ width: '100%' }}
             >
               <Stack
                 direction="row"
                 justifyContent="center"
                 alignItems="flex-start"
                 spacing={1}
+                sx={{ width: '100%' }}
               >
-                <FormControl>
+                <FormControl sx={{ flex: 1, minWidth: 0 }}>
                   <FormHelperText sx={{ overflow: 'hidden', maxWidth: '220px' }}>
                     Open Trakt or your streaming app to find a playable URL, then paste it below.
                   </FormHelperText>
@@ -303,11 +287,13 @@ export function WatchableEditor({ id, onClose }) {
                 justifyContent="center"
                 alignItems="flex-start"
                 spacing={1}
+                sx={{ width: '100%' }}
               >
                 <TextField
                   label="Home Page"
                   variant="outlined"
                   defaultValue={data.watchable.homepage}
+                  fullWidth
                   slotProps={{ inputLabel: { shrink: true, readOnly: true } }}
                 />
                 <IconButton
@@ -327,6 +313,7 @@ export function WatchableEditor({ id, onClose }) {
                 {...register('webUrl')}
                 label="Web URL"
                 variant="outlined"
+                fullWidth
                 defaultValue={data.watchable.web_url}
               />
               <Stack
@@ -341,7 +328,8 @@ export function WatchableEditor({ id, onClose }) {
                   label="Roger Ebert URL"
                   variant="outlined"
                   defaultValue={data.watchable.rogerebert_url || ''}
-                  sx={{ flexGrow: 1 }}
+                  fullWidth
+                  sx={{ flexGrow: 1, minWidth: 0 }}
                 />
                 <IconButton aria-label="lookup roger ebert review" onClick={lookupEbert}>
                   <ManageSearchIcon />
@@ -467,12 +455,14 @@ export function WatchableEditor({ id, onClose }) {
                 justifyContent="center"
                 alignItems="flex-start"
                 spacing={1}
+                sx={{ width: '100%' }}
               >
-                <FormControl>
+                <FormControl sx={{ flex: 1, minWidth: 0 }}>
                   <TextField
                     {...register('image_url')}
                     label="Image URL"
                     variant="outlined"
+                    fullWidth
                   />
                 </FormControl>
                 <IconButton aria-label="download" onClick={() => doDownload(data.watchable)}>
@@ -481,8 +471,8 @@ export function WatchableEditor({ id, onClose }) {
               </Stack>
             </Stack>
           </form>
-        </CustomTabPanel>
-        <CustomTabPanel value={tabIndex} index={1}>
+        </TabPanel>
+        <TabPanel value={tabIndex} index={1} idBase="watchable-editor">
           {episodesQuery.isLoading && <Typography sx={{ py: 2 }}>Loading…</Typography>}
           <List>
             {episodesQuery.data?.map((item) => (
@@ -502,7 +492,7 @@ export function WatchableEditor({ id, onClose }) {
               </ListItem>
             ))}
           </List>
-        </CustomTabPanel>
+        </TabPanel>
       </DialogContent>
       <DialogTabActions
         sx={{ px: 3, py: 2 }}

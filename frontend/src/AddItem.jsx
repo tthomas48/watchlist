@@ -17,6 +17,7 @@ import Api from './service/api';
 import { getTraktId, getTitle, getTraktIds } from './traktDisplay';
 import { useStreamingServicesDialog } from './StreamingServicesDialog';
 import PeopleMultiSelect from './PeopleMultiSelect';
+import TabPanel from './TabPanel';
 
 function streamingAvailabilityLines(data) {
   if (!data?.ok || !data.show?.streamingOptions) {
@@ -284,18 +285,6 @@ function rowYear(row) {
 const ADD_TAB_TRAKT = 0;
 const ADD_TAB_LOCAL = 1;
 
-function AddDialogTabPanel({ children, value, index }) {
-  return (
-    <div
-      role="tabpanel"
-      hidden={value !== index}
-      id={`add-item-tabpanel-${index}`}
-    >
-      {value === index ? <Box sx={{ pt: 1 }}>{children}</Box> : null}
-    </div>
-  );
-}
-
 const AddItem = ({ list, videoStoreMode = false, onEnableVideoStore }) => {
   const messageContext = useContext(MessageContext);
   const api = new Api(messageContext);
@@ -501,7 +490,7 @@ const AddItem = ({ list, videoStoreMode = false, onEnableVideoStore }) => {
         </Tabs>
       </DialogTitle>
       <DialogContent dividers>
-        <AddDialogTabPanel value={addTab} index={ADD_TAB_TRAKT}>
+        <TabPanel value={addTab} index={ADD_TAB_TRAKT} idBase="add-item" sx={{ pt: 1 }}>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           Choose movies, TV shows, or both, then search Trakt.
         </Typography>
@@ -591,8 +580,8 @@ const AddItem = ({ list, videoStoreMode = false, onEnableVideoStore }) => {
             onProviderPick={setProviderPick}
           />
         )}
-        </AddDialogTabPanel>
-        <AddDialogTabPanel value={addTab} index={ADD_TAB_LOCAL}>
+        </TabPanel>
+        <TabPanel value={addTab} index={ADD_TAB_LOCAL} idBase="add-item" sx={{ pt: 1 }}>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Add a title that is not linked to Trakt (manual entry only). This is generally
           used for things like YouTube or Kanopy videos.
@@ -607,7 +596,7 @@ const AddItem = ({ list, videoStoreMode = false, onEnableVideoStore }) => {
           maxRows={4}
           {...register('title')}
         />
-        </AddDialogTabPanel>
+        </TabPanel>
         <Box sx={{ mt: 2 }}>
           <PeopleMultiSelect
             value={selectedPeople}
