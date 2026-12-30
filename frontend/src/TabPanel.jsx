@@ -17,7 +17,7 @@ export default function TabPanel({
       hidden={!active}
       id={`${idBase}-tabpanel-${index}`}
       aria-labelledby={`${idBase}-tab-${index}`}
-      sx={sx}
+      sx={active ? sx : { ...sx, display: 'none' }}
       {...other}
     >
       {(keepMounted || active) ? children : null}
