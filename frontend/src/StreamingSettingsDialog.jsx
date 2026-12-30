@@ -105,7 +105,12 @@ export function StreamingSettingsProvider({ children }) {
             />
           </Tabs>
         </DialogTitle>
-        <DialogContent dividers>
+        <DialogContent
+          dividers
+          sx={{
+            minHeight: { xs: 280, sm: 400 },
+          }}
+        >
           <TabPanel value={tab} index={0}>
             <StreamingAccess onClose={closeDialog} embedded />
           </TabPanel>

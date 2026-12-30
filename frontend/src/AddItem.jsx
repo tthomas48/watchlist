@@ -60,7 +60,22 @@ function StreamingAvailabilityBlock({
   );
 
   if (!query.isFetched && !query.isFetching) {
-    return null;
+    return (
+      <Box sx={{ mt: 2 }}>
+        {modeToggle}
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => query.refetch()}
+          disabled={!query.isEnabled && false}
+        >
+          Check availability
+        </Button>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+          Manual lookup (uses streaming API quota).
+        </Typography>
+      </Box>
+    );
   }
   if (query.isFetching) {
     return (
@@ -281,7 +296,7 @@ function AddDialogTabPanel({ children, value, index }) {
   );
 }
 
-const AddItem = ({ list }) => {
+const AddItem = ({ list, videoStoreMode = false, onEnableVideoStore }) => {
   const messageContext = useContext(MessageContext);
   const api = new Api(messageContext);
   const queryClient = useQueryClient();
@@ -328,7 +343,8 @@ const AddItem = ({ list }) => {
   const streamingQuery = useQuery({
     queryKey: ['streaming-availability', 'trakt-add', streamParams, streamMode],
     queryFn: () => api.getStreamingAvailability({ ...streamParams, mode: streamMode }),
-    enabled: Boolean(streamParams),
+    enabled: false,
+    retry: false,
   });
 
   const handleClose = () => {
@@ -428,18 +444,40 @@ const AddItem = ({ list }) => {
     },
   });
 
-  const afterAddSuccess = () => {
+  const ensureVisibleAfterAdd = (watchable, { pickedProviderLink = null } = {}) => {
+    const hasPlayUrl = Boolean(watchable?.web_url || pickedProviderLink);
+    if (hasPlayUrl) {
+      return;
+    }
+    if (!videoStoreMode && typeof onEnableVideoStore === 'function') {
+      onEnableVideoStore();
+      messageContext.sendMessage({
+        message: 'No play link yet — showing Video Store items. Use Edit to add a URL later.',
+        severity: 'info',
+        open: true,
+      });
+      return;
+    }
+    messageContext.sendMessage({
+      message: 'No play link yet. Use Edit to add a URL later.',
+      severity: 'info',
+      open: true,
+    });
+  };
+
+  const finishAdd = (watchable, opts = {}) => {
     queryClient.invalidateQueries({ queryKey: ['watchlist'] });
+    ensureVisibleAfterAdd(watchable, opts);
     closeAddDialog();
     handleClose();
   };
 
-  const handleAddError = (e) => {
+  const handleAddError = (e, opts = {}) => {
     // handleResponse already surfaced the toast. A duplicate add (409) is
     // effectively a success state — the title is on the list — so close
     // and refresh like a normal add instead of dead-ending the dialog.
     if (/is already on/.test(String(e?.message || ''))) {
-      afterAddSuccess();
+      finishAdd(e?.data?.watchable, opts);
     }
   };
 
@@ -584,8 +622,8 @@ const AddItem = ({ list }) => {
           variant="contained"
           disabled={!pickedRow || addTraktMutation.isPending}
           onClick={() => addTraktMutation.mutate(undefined, {
-            onSuccess: afterAddSuccess,
-            onError: handleAddError,
+            onSuccess: (data) => finishAdd(data, { pickedProviderLink: providerPick?.link }),
+            onError: (e) => handleAddError(e, { pickedProviderLink: providerPick?.link }),
           })}
         >
           Add to list
@@ -598,7 +636,10 @@ const AddItem = ({ list }) => {
             createMutation.isPending
             || !String(localTitleValue || '').trim()
           }
-          onClick={() => createMutation.mutate(undefined, { onSuccess: afterAddSuccess })}
+          onClick={() => createMutation.mutate(undefined, {
+            onSuccess: (data) => finishAdd(data),
+            onError: (e) => handleAddError(e),
+          })}
         >
           Save
         </Button>
@@ -623,8 +664,10 @@ const AddItem = ({ list }) => {
       </Button>
       <StyledMenu
         id="demo-customized-menu"
-        MenuListProps={{
-          'aria-labelledby': 'demo-customized-button',
+        slotProps={{
+          list: {
+            'aria-labelledby': 'demo-customized-button',
+          },
         }}
         anchorEl={anchorEl}
         open={open}

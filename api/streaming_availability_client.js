@@ -193,6 +193,22 @@ async function fetchShowStreaming(opts) {
     if ((e instanceof ResponseError || e.name === 'ResponseError') && status === 404) {
       return { ok: false, reason: 'not_found' };
     }
+    if (status) {
+      let body = '';
+      try {
+        if (response && typeof response.text === 'function') {
+          body = await response.text();
+        }
+      } catch {
+        // ignore body read errors
+      }
+      const detail = body ? `: ${body.slice(0, 300)}` : '';
+      const err = new Error(`Streaming availability upstream error ${status}${detail}`);
+      err.status = status === 429 ? 429 : 502;
+      err.upstreamStatus = status;
+      debug('fetchShowStreaming upstream error %s%s', status, detail);
+      throw err;
+    }
     debug('fetchShowStreaming error', e.message);
     throw e;
   }

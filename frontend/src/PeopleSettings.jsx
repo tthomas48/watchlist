@@ -19,6 +19,7 @@ import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import PersonAvatar from './PersonAvatar';
 import AvatarCropDialog from './AvatarCropDialog';
+import DialogTabActions from './DialogTabActions';
 
 function PeopleSettings({ onClose, embedded }) {
   const messageContext = useContext(MessageContext);
@@ -257,10 +258,11 @@ function PeopleSettings({ onClose, embedded }) {
           </Stack>
         </Box>
 
-        {onClose && !embedded && (
-          <Box>
-            <Button onClick={onClose}>Close</Button>
-          </Box>
+        {onClose && (
+          <DialogTabActions
+            onClose={onClose}
+            saveDisabled
+          />
         )}
       </Stack>
 

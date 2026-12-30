@@ -134,7 +134,11 @@ async function replaceMoodsAndMappings(models, body) {
     normalizedMappings.push({ genreSlug, moodSlug });
   }
 
-  await models.sequelize.transaction(async (transaction) => {
+  const sequelize = models.sequelize || models.Mood?.sequelize;
+  if (!sequelize) {
+    throw new Error('sequelize instance is required for mood replacement');
+  }
+  await sequelize.transaction(async (transaction) => {
     await models.GenreMoodMap.destroy({ where: {}, transaction });
     await models.Mood.destroy({ where: {}, transaction });
 

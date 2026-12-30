@@ -16,6 +16,7 @@ import ManageSearchIcon from '@mui/icons-material/ManageSearch';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import PeopleMultiSelect from './PeopleMultiSelect';
+import DialogTabActions from './DialogTabActions';
 
 const genreFilter = createFilterOptions();
 
@@ -263,6 +264,7 @@ export function WatchableEditor({ id, onClose }) {
       <DialogContent
         dividers
         sx={{
+          minHeight: { xs: 260, sm: 360 },
           maxHeight: 'min(85vh, 720px)',
           overflow: 'auto',
         }}
@@ -274,7 +276,7 @@ export function WatchableEditor({ id, onClose }) {
           </Tabs>
         </Box>
         <CustomTabPanel value={tabIndex} index={0}>
-          <form onSubmit={handleSubmit(mutate)}>
+          <form id="watchable-edit-form" onSubmit={handleSubmit(mutate)}>
             <Stack
               direction="column"
               justifyContent="flex-start"
@@ -306,7 +308,7 @@ export function WatchableEditor({ id, onClose }) {
                   label="Home Page"
                   variant="outlined"
                   defaultValue={data.watchable.homepage}
-                  InputLabelProps={{ shrink: true, readOnly: true }}
+                  slotProps={{ inputLabel: { shrink: true, readOnly: true } }}
                 />
                 <IconButton
                   aria-label="copy to web url"
@@ -426,14 +428,17 @@ export function WatchableEditor({ id, onClose }) {
                       {option.isNew ? option.label : (option.label || option.slug)}
                     </li>
                   )}
-                  renderTags={(value, getTagProps) => value.map((option, index) => (
-                    <Chip
-                      {...getTagProps({ index })}
-                      key={option.slug}
-                      size="small"
-                      label={option.label || option.slug}
-                    />
-                  ))}
+                  renderValue={(value, getItemProps) => value.map((option, index) => {
+                    const { key, ...itemProps } = getItemProps({ index });
+                    return (
+                      <Chip
+                        key={key}
+                        {...itemProps}
+                        size="small"
+                        label={option.label || option.slug}
+                      />
+                    );
+                  })}
                   renderInput={(params) => (
                     <TextField
                       {...params}
@@ -474,23 +479,6 @@ export function WatchableEditor({ id, onClose }) {
                   <DownloadIcon />
                 </IconButton>
               </Stack>
-              <Stack
-                direction="row"
-                justifyContent="center"
-                alignItems="center"
-                spacing={1}
-                sx={{ flexGrow: 1 }}
-              >
-                <Button variant="outlined" type="submit">Save</Button>
-                <Button variant="outlined" onClick={onClose}>Cancel</Button>
-                <Button
-                  variant="outlined"
-                  onClick={() => doDelete(data.watchable)}
-                  disabled={!canDeleteWatchable(data.watchable)}
-                >
-                  Delete
-                </Button>
-              </Stack>
             </Stack>
           </form>
         </CustomTabPanel>
@@ -516,6 +504,23 @@ export function WatchableEditor({ id, onClose }) {
           </List>
         </CustomTabPanel>
       </DialogContent>
+      <DialogTabActions
+        sx={{ px: 3, py: 2 }}
+        onClose={onClose}
+        saveType={tabIndex === 0 ? 'submit' : 'button'}
+        form={tabIndex === 0 ? 'watchable-edit-form' : undefined}
+        saveDisabled={tabIndex !== 0}
+        extraActions={tabIndex === 0 ? (
+          <Button
+            variant="outlined"
+            color="error"
+            onClick={() => doDelete(data.watchable)}
+            disabled={!canDeleteWatchable(data.watchable)}
+          >
+            Delete
+          </Button>
+        ) : null}
+      />
     </>
   );
 }

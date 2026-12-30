@@ -167,9 +167,6 @@ export function WatchableDetailContent({
 
   useEffect(() => {
     setRentals(null);
-    rentalsMutation.mutate();
-    // Auto-load rentals once per watchable open; intentional mount/id trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
   return (
@@ -318,9 +315,18 @@ export function WatchableDetailContent({
                   : 'Not checked yet.'}
               />
 
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.25, mt: 0.5 }}>
-                Rent / buy
-              </Typography>
+              <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.25, mt: 0.5 }}>
+                <Typography variant="caption" color="text.secondary">
+                  Rent / buy
+                </Typography>
+                <Button
+                  size="small"
+                  disabled={rentalsMutation.isPending}
+                  onClick={() => rentalsMutation.mutate()}
+                >
+                  {rentals == null ? 'Check rentals' : 'Refresh rentals'}
+                </Button>
+              </Stack>
               {rentalsMutation.isPending && rentals == null && (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                   Loading rentals…

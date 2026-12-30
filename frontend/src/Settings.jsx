@@ -7,10 +7,11 @@ import {
 } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import {
-  Typography, Paper, Button, TextField, Stack,
+  Typography, Paper, TextField, Stack,
 } from '@mui/material';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
+import DialogTabActions from './DialogTabActions';
 
 function Settings({ onClose, embedded }) {
   const messageContext = useContext(MessageContext);
@@ -69,15 +70,11 @@ function Settings({ onClose, embedded }) {
           <TextField {...register('googletv_port')} label="Google TV Port" variant="outlined" sx={{
             color: 'text.paper',
           }} defaultValue={formData.googletv_port} />
-          <Stack
-            direction="row"
-            justifyContent="center"
-            alignItems="center"
-            spacing={1}
-          >
-            <Button variant="outlined" type="submit">Save</Button>
-            <Button variant="outlined" onClick={leave}>Cancel</Button>
-          </Stack>
+          <DialogTabActions
+            onClose={leave}
+            closeLabel={onClose ? 'Close' : 'Cancel'}
+            saveType="submit"
+          />
         </Stack>
       </form>
     </Paper>

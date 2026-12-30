@@ -9,12 +9,16 @@ const MOOD_MAP_COLLECTION = 'app.creditsroll.moodMap';
 const LIST_PREFS_COLLECTION = 'app.creditsroll.listPrefs';
 
 let spaceRefModPromise;
+let SpaceRefCtor;
+
 async function getSpaceRef() {
   if (!spaceRefModPromise) {
     // eslint-disable-next-line import/no-unresolved -- ESM package, resolved at runtime
     spaceRefModPromise = import('@atproto/lex-space');
   }
-  return (await spaceRefModPromise).SpaceRef;
+  const mod = await spaceRefModPromise;
+  SpaceRefCtor = mod.SpaceRef || SpaceRefCtor;
+  return mod.SpaceRef;
 }
 
 /**
@@ -34,9 +38,13 @@ function librarySpaceSchema() {
     ],
     spaceRefFor(authority, skey = SPACE_SKEY) {
       const actual = skey == null ? SPACE_SKEY : String(skey);
-      // SpaceRef is available only async in ESM package; construct via string parse lazily.
-      // Caller should prefer librarySpaceRef().
-      throw new Error(`Use librarySpaceRef(authority) for ${actual}`);
+      if (actual !== SPACE_SKEY) {
+        throw new Error(`Unsupported library space key: ${actual}`);
+      }
+      if (!SpaceRefCtor) {
+        throw new Error('SpaceRef not loaded; call librarySpaceRef() before spaceRefFor()');
+      }
+      return SpaceRefCtor.parse(`at:space/${authority}/${SPACE_TYPE}/${actual}`);
     },
   };
 }
@@ -56,10 +64,16 @@ async function openLibrarySpace(session) {
   const client = new Client(session);
   const schema = librarySpaceSchema();
   const ref = await librarySpaceRef(session.did);
+  // @atproto-labs/fetch requires an explicit safeFetch on server runtimes.
+  const safeFetch = globalThis.fetch;
+  if (typeof safeFetch !== 'function') {
+    throw new Error('global fetch is required for ATProto space access');
+  }
 
   try {
     const space = SpaceClient.openSpace(schema, ref, {
       agent: client.agent || client,
+      safeFetch,
     });
     // Touch the space to ensure access (credential exchange).
     await space.authorize();
@@ -75,7 +89,7 @@ async function openLibrarySpace(session) {
       const created = await SpaceClient.createSpace(client.agent || client, schema, {
         skey: SPACE_SKEY,
         policy: personalspace.policy.$build({}),
-      }, {});
+      }, { safeFetch });
       return {
         space: created, client, ref, created: true,
       };

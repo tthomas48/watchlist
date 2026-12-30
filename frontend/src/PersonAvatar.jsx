@@ -2,6 +2,7 @@ import { Box, Typography } from '@mui/material';
 import { personAvatarSrc, personInitials } from './personAvatar';
 
 const badgeSx = {
+  position: 'relative',
   borderRadius: '50%',
   overflow: 'hidden',
   bgcolor: 'primary.main',

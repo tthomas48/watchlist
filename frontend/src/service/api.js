@@ -28,7 +28,10 @@ class Api {
         severity: 'error',
         open: true,
       });
-      throw new Error(`[${res.status}]: ${json.message}`);
+      const err = new Error(`[${res.status}]: ${json.message}`);
+      err.status = res.status;
+      err.data = json;
+      throw err;
     } else if (json != null && json.message) {
       this.messageContext.sendMessage({
         message: json.message,

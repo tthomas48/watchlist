@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import {
   Box, Button, Typography, Paper, Stack, FormControlLabel, Checkbox, Divider,
 } from '@mui/material';
-import SaveIcon from '@mui/icons-material/Save';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import DialogTabActions from './DialogTabActions';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 
@@ -194,19 +194,12 @@ function StreamingAccess({ onClose, embedded }) {
         ))}
       </Stack>
 
-      <Stack direction="row" spacing={2}>
-        <Button
-          variant="contained"
-          startIcon={<SaveIcon />}
-          onClick={handleSave}
-          disabled={saveMutation.isPending}
-        >
-          Save
-        </Button>
-        <Button variant="outlined" onClick={leave}>
-          {onClose ? 'Close' : 'Back'}
-        </Button>
-      </Stack>
+      <DialogTabActions
+        onClose={leave}
+        closeLabel={onClose ? 'Close' : 'Back'}
+        onSave={handleSave}
+        savePending={saveMutation.isPending}
+      />
     </Paper>
   );
 }

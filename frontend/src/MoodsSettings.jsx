@@ -21,6 +21,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import AddIcon from '@mui/icons-material/Add';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
+import DialogTabActions from './DialogTabActions';
 
 function slugify(value) {
   return String(value || '')
@@ -265,18 +266,11 @@ function MoodsSettings({ onClose, embedded }) {
           )}
         </Box>
 
-        <Stack direction="row" spacing={1}>
-          <Button
-            variant="contained"
-            onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending}
-          >
-            Save
-          </Button>
-          {onClose && (
-            <Button variant="outlined" onClick={onClose}>Cancel</Button>
-          )}
-        </Stack>
+        <DialogTabActions
+          onClose={onClose}
+          onSave={() => saveMutation.mutate()}
+          savePending={saveMutation.isPending}
+        />
       </Stack>
     </Paper>
   );

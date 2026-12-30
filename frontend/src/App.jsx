@@ -20,6 +20,7 @@ import PlayerPicker from './PlayerPicker';
 import CheckEpisodesButton from './CheckEpisodesButton';
 import { StreamingSettingsProvider, StreamingSettingsMenuItem } from './StreamingSettingsDialog';
 import ShowHiddenButton from './ShowHiddenButton';
+import ShowMissingUrlsButton from './ShowMissingUrlsButton';
 import ReconnectButton from './ReconnectButton';
 import SortPicker from './SortPicker';
 import BrowseFilterSummary from './BrowseFilterSummary';
@@ -275,8 +276,10 @@ function App() {
                   anchorEl={anchorEl}
                   open={open}
                   onClose={handleClose}
-                  MenuListProps={{
-                    'aria-labelledby': 'basic-button',
+                  slotProps={{
+                    list: {
+                      'aria-labelledby': 'basic-button',
+                    },
                   }}
                 >
                   <MenuItem onClick={handleClose}>
@@ -298,6 +301,12 @@ function App() {
                   <MenuItem onClick={handleClose}>
                     <ShowHiddenButton showHidden={showHidden}
                       setShowHidden={setShowHidden}></ShowHiddenButton>
+                  </MenuItem>
+                  <MenuItem onClick={handleClose}>
+                    <ShowMissingUrlsButton
+                      showMissingUrls={Boolean(browseFilters?.videoStoreMode)}
+                      setShowMissingUrls={setVideoStoreMode}
+                    />
                   </MenuItem>
                   {player !== 'adb-googletv' ? null : (
                   <MenuItem onClick={handleClose}>
@@ -372,7 +381,11 @@ function App() {
                 </ToggleButton>
               </Tooltip>
               <Box sx={{ flexShrink: 0, ml: { xs: 0, sm: 'auto' } }}>
-                <AddItem list={list} />
+                <AddItem
+                  list={list}
+                  videoStoreMode={Boolean(browseFilters?.videoStoreMode)}
+                  onEnableVideoStore={() => setVideoStoreMode(true)}
+                />
               </Box>
             </Toolbar>
           </Container>
@@ -381,7 +394,13 @@ function App() {
           <Grid container spacing={2} className="App">
             <Grid size={12}>
               <Outlet context={{
-                list, player, showHidden, sort, browseFilters, setBrowseFilters,
+                list,
+                player,
+                showHidden,
+                sort,
+                browseFilters,
+                setBrowseFilters,
+                setVideoStoreMode,
               }}
               />
             </Grid>

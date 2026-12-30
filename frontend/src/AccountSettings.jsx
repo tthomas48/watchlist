@@ -18,6 +18,7 @@ import VpnKeyIcon from '@mui/icons-material/VpnKey';
 import LogoutIcon from '@mui/icons-material/Logout';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
+import DialogTabActions from './DialogTabActions';
 
 /** @param {string} value @returns {string|null} formatted date or null */
 function formatTimestamp(value) {
@@ -342,18 +343,21 @@ function AccountSettings({ onClose, embedded }) {
           )}
         </Box>
         <Divider />
-        <Stack direction="row" spacing={2}>
-          <Button
-            variant="outlined"
-            startIcon={<LogoutIcon />}
-            onClick={handleSignOut}
-          >
-            Sign out
-          </Button>
-          <Button variant="outlined" onClick={leave}>
-            {onClose ? 'Close' : 'Back'}
-          </Button>
-        </Stack>
+        <DialogTabActions
+          onClose={leave}
+          closeLabel={onClose ? 'Close' : 'Back'}
+          saveDisabled
+          extraActions={(
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<LogoutIcon />}
+              onClick={handleSignOut}
+            >
+              Sign out
+            </Button>
+          )}
+        />
       </Stack>
 
       <Dialog
@@ -398,7 +402,7 @@ function AccountSettings({ onClose, embedded }) {
           <TextField
             fullWidth
             value={createdToken?.token || ''}
-            InputProps={{ readOnly: true }}
+            slotProps={{ input: { readOnly: true } }}
           />
           {copyState && <Alert severity="success" sx={{ mt: 1 }}>{copyState}</Alert>}
         </DialogContent>
