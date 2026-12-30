@@ -3,28 +3,16 @@ import {
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Dialog, DialogTitle, DialogContent, Tab, Tabs, Box, MenuItem, Button,
+  Dialog, DialogTitle, DialogContent, Tab, Tabs, MenuItem, Button,
 } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import Settings from './Settings';
 import MoodsSettings from './MoodsSettings';
 import PeopleSettings from './PeopleSettings';
 import AccountSettings from './AccountSettings';
+import TabPanel from './TabPanel';
 
 const SettingsDialogContext = createContext(null);
-
-function TabPanel({ children, value, index }) {
-  if (value !== index) return null;
-  return (
-    <Box
-      role="tabpanel"
-      id={`settings-tabpanel-${index}`}
-      sx={{ pt: 1, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
-    >
-      {children}
-    </Box>
-  );
-}
 
 export function useSettingsDialog() {
   const ctx = useContext(SettingsDialogContext);
@@ -109,16 +97,36 @@ export function SettingsProvider({ children }) {
             overflow: 'hidden',
           }}
         >
-          <TabPanel value={tab} index={0}>
+          <TabPanel
+            value={tab}
+            index={0}
+            idBase="settings"
+            sx={{ pt: 1, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
+          >
             <PeopleSettings onClose={closeDialog} embedded />
           </TabPanel>
-          <TabPanel value={tab} index={1}>
+          <TabPanel
+            value={tab}
+            index={1}
+            idBase="settings"
+            sx={{ pt: 1, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
+          >
             <MoodsSettings onClose={closeDialog} embedded />
           </TabPanel>
-          <TabPanel value={tab} index={2}>
+          <TabPanel
+            value={tab}
+            index={2}
+            idBase="settings"
+            sx={{ pt: 1, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
+          >
             <Settings onClose={closeDialog} embedded />
           </TabPanel>
-          <TabPanel value={tab} index={3}>
+          <TabPanel
+            value={tab}
+            index={3}
+            idBase="settings"
+            sx={{ pt: 1, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
+          >
             <AccountSettings onClose={closeDialog} embedded />
           </TabPanel>
         </DialogContent>
@@ -140,7 +148,7 @@ export function SettingsMenuItem({ onMenuClose }) {
           onMenuClose();
           openDialog(0);
         }}
-        sx={{ justifyContent: 'flex-start', textTransform: 'none' }}
+        sx={{ justifyContent: 'flex-start' }}
       >
         Settings...
       </Button>

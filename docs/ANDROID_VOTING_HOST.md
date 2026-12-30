@@ -78,7 +78,7 @@ Returns Trakt list objects. For session create, use:
 {
   "trakt_list_id": "12345",
   "trakt_list_user_slug": "username",
-  "service_type": "adb-googletv"
+  "service_type": "device-googletv"
 }
 ```
 
@@ -86,7 +86,7 @@ Returns Trakt list objects. For session create, use:
 |-------|-------|
 | `trakt_list_id` | Trakt list id from selected list |
 | `trakt_list_user_slug` | Trakt username that owns the list |
-| `service_type` | Use `adb-googletv` for Google TV launch via server ADB. Other values: `browser`, `device-googletv` |
+| `service_type` | Use `device-googletv` for native Google TV / Android playback (server returns Android intent params). Use `browser` when the client opens the URL itself. |
 
 **Response (201/200):**
 
@@ -140,7 +140,7 @@ Poll approximately **every 1 second** from session create until `status` is `com
   "joinUrl": "https://your-host/vote/MUMT3B",
   "status": "active",
   "phase": "round1",
-  "serviceType": "adb-googletv",
+  "serviceType": "device-googletv",
   "participants": [
     { "id": "participant-uuid", "displayName": "Alice" }
   ],
@@ -205,12 +205,12 @@ When poll returns `status === "complete"` and `winner` is non-null:
 ```json
 {
   "uri": "https://...",
-  "message": "Playing Movie Title with adb-googletv",
+  "message": "Playing Movie Title with device-googletv",
   "result": true
 }
 ```
 
-For `adb-googletv`, the server sends the launch intent to Google TV via ADB; the Android app does not need to open `uri` locally.
+For `device-googletv`, the server resolves the title into Android intent launch params (`data`, `component`) and returns them to the app; the app launches the intent locally. For `browser`, the client opens the returned `uri`.
 
 **Errors:**
 
@@ -219,7 +219,7 @@ For `adb-googletv`, the server sends the launch intent to Google TV via ADB; the
 | 400 | Voting not finished, or winner has no `web_url` configured |
 | 404 | Session not found |
 
-**Alternative:** `POST /api/play/adb-googletv/{watchable_id}` with `winner.id` and Bearer auth.
+**Alternative:** `POST /api/play/device-googletv/{watchable_id}` with `winner.id` and Bearer auth.
 
 Show a **Play** button on the winner screen (user-triggered). Do not auto-play on TV unless you explicitly want that UX.
 
@@ -269,7 +269,7 @@ suspend fun runVotingSession(config: HostConfig) {
         body = CreateSessionBody(
             trakt_list_id = config.traktListId,
             trakt_list_user_slug = config.traktListUserSlug,
-            service_type = "adb-googletv",
+            service_type = "device-googletv",
         ),
     )
     val code = create.code

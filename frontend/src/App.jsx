@@ -16,13 +16,11 @@ import MenuIcon from '@mui/icons-material/Menu';
 import LogoutIcon from '@mui/icons-material/Logout';
 import Api from './service/api';
 import ListPicker from './ListPicker';
-import PlayerPicker from './PlayerPicker';
 import CheckEpisodesButton from './CheckEpisodesButton';
 import { SettingsProvider, SettingsMenuItem } from './SettingsDialog';
 import { StreamingServicesProvider, StreamingServicesMenuItem } from './StreamingServicesDialog';
 import ShowHiddenButton from './ShowHiddenButton';
 import ShowMissingUrlsButton from './ShowMissingUrlsButton';
-import ReconnectButton from './ReconnectButton';
 import SortPicker from './SortPicker';
 import BrowseFilterSummary from './BrowseFilterSummary';
 import AddItem from './AddItem';
@@ -67,7 +65,6 @@ function AppTitle() {
 }
 
 const listStorageKey = 'watchlist.trakt_list';
-const localStorageKey = 'watchlist.player';
 const hiddenStorageKey = 'watchlist.hidden';
 const sortStorageKey = 'watchlist.sort';
 const filtersStorageKey = 'watchlist.browseFilters';
@@ -140,7 +137,6 @@ function App() {
   };
 
   const [list, setList] = useLocalStorage(listStorageKey, '');
-  const [player, setPlayer] = useLocalStorage(localStorageKey, '');
   const [sort, setSort] = useLocalStorage(sortStorageKey, '');
   const [showHidden, setShowHidden] = useLocalStorage(hiddenStorageKey, false);
   const [browseFilters, setBrowseFilters] = useLocalStorage(
@@ -252,15 +248,6 @@ function App() {
                 >
                   <ListPicker list={list} setList={setList} />
                 </Box>
-                <Box sx={{
-                  flex: { xs: '1 1 0', sm: '0 0 auto' },
-                  minWidth: { xs: 0, sm: 140 },
-                  maxWidth: { xs: 'none', sm: 220 },
-                  width: { sm: 220 },
-                }}
-                >
-                  <PlayerPicker setPlayer={setPlayer} player={player} />
-                </Box>
                 <IconButton
                   id="basic-button"
                   aria-controls={open ? 'basic-menu' : undefined}
@@ -298,7 +285,7 @@ function App() {
                       handleClose();
                     }}
                   >
-                    <StartVotingButton list={list} player={player} filters={browseFilters} />
+                    <StartVotingButton list={list} filters={browseFilters} />
                   </MenuItem>
                   <MenuItem onClick={handleClose}>
                     <ShowHiddenButton showHidden={showHidden}
@@ -310,11 +297,6 @@ function App() {
                       setShowMissingUrls={setVideoStoreMode}
                     />
                   </MenuItem>
-                  {player !== 'adb-googletv' ? null : (
-                  <MenuItem onClick={handleClose}>
-                    <ReconnectButton player={player}></ReconnectButton>
-                  </MenuItem>
-                  )}
                   <StreamingServicesMenuItem onMenuClose={handleClose} />
                   <SettingsMenuItem onMenuClose={handleClose} />
                   <MenuItem onClick={handleClose}>
@@ -398,7 +380,6 @@ function App() {
             <Grid size={12}>
               <Outlet context={{
                 list,
-                player,
                 showHidden,
                 sort,
                 browseFilters,

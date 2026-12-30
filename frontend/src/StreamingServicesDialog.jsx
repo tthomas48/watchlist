@@ -109,7 +109,7 @@ export function StreamingServicesMenuItem({ onMenuClose }) {
           onMenuClose();
           openDialog(0);
         }}
-        sx={{ justifyContent: 'flex-start', textTransform: 'none' }}
+        sx={{ justifyContent: 'flex-start' }}
       >
         Streaming Services...
       </Button>

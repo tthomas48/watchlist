@@ -62,7 +62,7 @@ Open decision: exact namespacing in space (`app.creditsroll.feed.listItem` mirro
 
 | Table/model | Key fields (today) | Class | Target |
 |---|---|---|---|
-| `Settings` | `googletv_host`, `googletv_port` | Creditsroll-specific device/app setting | Creditsroll space (`app.creditsroll.settings` / `app.creditsroll.device`) |
+| `Settings` | (currently empty placeholder) | Creditsroll-specific app setting | Creditsroll space (`app.creditsroll.settings`) |
 | `UserStreamingAccess` | `country`, `directServiceIds`, `addonsByHost`, `receiversEnabled` | Creditsroll-specific streaming preference | Creditsroll space (`app.creditsroll.streamingPrefs`) |
 | `Lists` | `name`, `description`, `position` | Tracking/list concept; may be shareable on Popfeed | Public `feed.list` when shared (`default`); private Creditsroll-space list record when not shared; local projection |
 | `Watchables` | title/ids (`trakt_id`,`imdb_id`,`tmdb_id`), `list_id`, media_type, `hidden`, `added_at`, `last_played`, `comment`, `noautoadvance`, overview/year/genres/moods, streaming snapshot/cache fields, `web_url/homepage/rogerebert_url/trailer_url/poster image` | Mixed: tracking state + media metadata + local cache | Tracking state (membership/status/hidden/added/notes/play) => Popfeed-shaped record(s) (public and/or space). Media metadata/cache (overview, streaming snapshot, poster cache, sortable title) => local projection/cache or derived from source APIs. |
@@ -112,7 +112,7 @@ No lexicons exist in repo yet (`lexicons/` absent). Proposed Creditsroll space +
 - `app.creditsroll.library` (`type: "space"`, `key: "literal:self"`) — personal Creditsroll space.
 
 ### Private app records (space)
-- `app.creditsroll.settings` (rkey `self`) — Google TV host/port, default player, UI defaults as needed.
+- `app.creditsroll.settings` (rkey `self`) — app/UI defaults as needed (reserved).
 - `app.creditsroll.streamingPrefs` (rkey `self`) — country, direct service IDs, addonsByHost, receiversEnabled.
 - `app.creditsroll.moodMap` (rkey `self` or per mood) — mood taxonomy + genre->mood mappings.
 - `app.creditsroll.listPrefs` (rkey by list id/link) — share-on-Popfeed toggle, per-list view mode, sort overrides, local-only flags.

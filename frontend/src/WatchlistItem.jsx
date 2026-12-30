@@ -46,7 +46,6 @@ const overlayAlertSx = {
 
 function WatchlistItem({
   item,
-  player,
   saveWatchable,
   notifications,
   list,
@@ -94,7 +93,7 @@ function WatchlistItem({
   const handleClose = () => {
     setAnchorEl(null);
   };
-  const detailAction = () => openDetail(item, player);
+  const detailAction = () => openDetail(item);
 
   const showInfoNotification = notification != null && !closedNotification;
 
@@ -274,7 +273,7 @@ function WatchlistItem({
 
       </Box>
       <CardActions disableSpacing sx={{ color: 'primary.main', flexShrink: 0, mt: 'auto' }}>
-        <PlayButton player={player} id={item.id} disabled={!item.web_url} />
+        <PlayButton id={item.id} disabled={!item.web_url} />
         {/* Keep triggers mounted (hidden) so Trailer/Comment dialogs survive menu close */}
         <Box sx={{ display: 'none' }} aria-hidden>
           <TrailerButton

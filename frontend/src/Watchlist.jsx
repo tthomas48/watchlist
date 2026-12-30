@@ -8,7 +8,6 @@ import Grid from '@mui/material/Grid';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import WatchlistItem from './WatchlistItem';
-import RemoteControl from './RemoteControl';
 import {
   hasActiveBrowseFilters,
   browseFiltersToQuery,
@@ -17,10 +16,10 @@ import {
   clearBrowseFacets,
 } from './browseFilters';
 
-function showItem(item, player, saveWatchableMutation, notifications, list) {
+function showItem(item, saveWatchableMutation, notifications, list) {
   return (
     <Grid size={{ xs: 6, md: 3 }} key={`${item.id}.wrapper`} sx={{ display: 'flex' }}>
-      <WatchlistItem key={item.id} item={item} player={player}
+      <WatchlistItem key={item.id} item={item}
         saveWatchable={saveWatchableMutation.mutate}
         notifications={notifications}
         list={list} />
@@ -29,13 +28,12 @@ function showItem(item, player, saveWatchableMutation, notifications, list) {
 }
 
 function WatchlistGrid({
-  items, player, saveWatchableMutation, notifications, list,
+  items, saveWatchableMutation, notifications, list,
 }) {
   return (
     <Grid container spacing={2}>
       {items.map((item) => showItem(
         item,
-        player,
         saveWatchableMutation,
         notifications,
         list,
@@ -49,7 +47,7 @@ function Watchlist() {
   const api = new Api(messageContext);
   const queryClient = useQueryClient();
   const {
-    list, player, showHidden, sort, browseFilters, setBrowseFilters, setVideoStoreMode,
+    list, showHidden, sort, browseFilters, setBrowseFilters, setVideoStoreMode,
   } = useOutletContext();
 
   const filterQuery = browseFiltersToQuery(browseFilters);
@@ -157,7 +155,6 @@ function Watchlist() {
                       >
                         <WatchlistItem
                           item={item}
-                          player={player}
                           saveWatchable={saveWatchableMutation.mutate}
                           notifications={notificationsRequest.data}
                           list={list}
@@ -172,7 +169,6 @@ function Watchlist() {
           {!isLoading && !isError && items.length > 0 && !useShelves && (
             <WatchlistGrid
               items={items}
-              player={player}
               saveWatchableMutation={saveWatchableMutation}
               notifications={notificationsRequest.data}
               list={list}
@@ -180,13 +176,6 @@ function Watchlist() {
           )}
         </div>
       </div>
-      <Box id="remote-control" sx={{
-        position: 'fixed',
-        bottom: '0px',
-        right: '0px',
-      }}>
-        <RemoteControl player={player} />
-      </Box>
     </div>
   );
 }

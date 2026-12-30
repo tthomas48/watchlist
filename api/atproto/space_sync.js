@@ -228,9 +228,8 @@ async function ensureSettingsProjection({ accountId, models }) {
       const mapped = settingsMapper.fromRecord(record);
       let row = await models.Settings.findOne();
       if (!row) row = models.Settings.build({});
-      if (mapped) {
-        row.googletv_host = mapped.googletv_host;
-        row.googletv_port = mapped.googletv_port;
+      if (mapped && typeof row.set === 'function') {
+        row.set(mapped);
       }
       await row.save();
       await upsertRecordLink(models, {

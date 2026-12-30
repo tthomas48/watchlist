@@ -215,14 +215,6 @@ class Api {
     return this.handleResponse(res);
   }
 
-  async reconnect() {
-    const res = await fetch('/api/reconnect/', {
-      method: 'POST',
-      withCredentials: true,
-    });
-    return this.handleResponse(res);
-  }
-
   async play(serviceType, id) {
     const res = await fetch(`/api/play/${serviceType}/${id}`, {
       method: 'POST',
@@ -398,20 +390,6 @@ class Api {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(watchable),
-    });
-    return this.handleResponse(res);
-  }
-
-  async pushButton(serviceType, button) {
-    const res = await fetch(`/api/remote/${serviceType}/${button}/`, {
-      method: 'POST',
-      withCredentials: true,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        button,
-      }),
     });
     return this.handleResponse(res);
   }

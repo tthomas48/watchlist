@@ -39,7 +39,7 @@ Public/mirrored to ATProto:
 
 Stays local/private:
 - Accounts, email/passkeys, sessions, API tokens, device logins, email tokens
-- Streaming access, receiver settings, Google TV configuration
+- Streaming access and receiver/app settings
 - Vote sessions, participants, casts, token hashes
 - Notifications and vote-code index
 - Poster cache, Trakt metadata cache, streaming snapshots

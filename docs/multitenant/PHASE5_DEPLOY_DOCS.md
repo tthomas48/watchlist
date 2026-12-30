@@ -21,7 +21,7 @@ up to date with everything above (including committing this plan set to
   3. First-run wizard creates your account; the login link prints to the
      server console when SMTP is unset. Passkeys (phase 7) are optional
      locally and recommended.
-  4. GoogleTV/ADB works as before — document the **same-LAN requirement**
+  4. Native device playback works as before — document any LAN requirements
      clearly (receivers are per-account now; a hosted server cannot reach
      your TV).
   5. TV app sign-in via the phase-6 device flow (or Settings → API tokens
@@ -84,7 +84,7 @@ up to date with everything above (including committing this plan set to
   architecture; phases marked as they ship).
 - `TODO.md`: check off "Allow not using trakt.tv" and "Allow configuring
   different databases"; keep the "adb in the browser / shared server
-  instance" line — it's the future local-agent story for hosted ADB.
+  instance" line — it's the future local-agent story for hosted device control.
 - `.env.example` final rewrite (see the overview's env table).
 - Release notes per phase (semver bump each): migration steps, the phase-3
   cutover checklist, the phase-1 conversion wizard (CLI fallback for

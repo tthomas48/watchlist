@@ -93,7 +93,7 @@ tenant; expired rows swept lazily. On cancel/complete: delete the row. The
   - `vote_session_service` — host is implicitly the tenant owner; drop
     `hostUserId` from create/serialize.
 - `Settings` semantics change silently: one row **per tenant** (googletv
-  host/port per user). No schema change needed; only multi-account installs
+  per user). No schema change needed; only multi-account installs
   will notice.
 
 ## 4. Tenant manager & request middleware

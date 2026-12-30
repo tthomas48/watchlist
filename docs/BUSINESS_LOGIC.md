@@ -34,7 +34,7 @@ Related: [VOTING_SESSIONS.md](./VOTING_SESSIONS.md), [ANDROID_VOTING_HOST.md](./
 ## Launch
 
 - Winner must have `web_url` or play returns 400.
-- Host web UI and `play-winner` use the session `service_type` (`adb-googletv` or `browser`).
+- Host web UI and `play-winner` use the session `service_type` (e.g. `browser`; native apps may specify `device-googletv`).
 
 ## Open join model
 
@@ -66,8 +66,8 @@ Related: [VOTING_SESSIONS.md](./VOTING_SESSIONS.md), [ANDROID_VOTING_HOST.md](./
 
 ## Settings and receivers (per account)
 
-- Settings, moods/genres prefs, streaming-access profile, and Google TV /
-  ADB receivers live in the **tenant** DB — they never cross accounts.
+- Settings, moods/genres prefs, and streaming-access profile live in the
+  **tenant** DB — they never cross accounts.
 - A hosted server cannot reach a home-LAN TV: receivers are only useful when
   the Node process shares a network path to the device (typical local
   self-host with `--network=host`).
@@ -100,7 +100,7 @@ Related: [VOTING_SESSIONS.md](./VOTING_SESSIONS.md), [ANDROID_VOTING_HOST.md](./
 ## Max / HBO Max play URLs
 
 - `play.max.com`, `www.max.com`, `play.hbomax.com`, and `www.hbomax.com` are the same Max provider.
-- Google TV / ADB play normalizes those hosts to `https://play.max.com` (HTTPS, no query string) and uses Android component `com.wbd.stream/com.wbd.beam.BeamActivity`.
+- Device launch (native app) normalizes Max hosts to `https://play.max.com` (HTTPS, no query string) and uses Android component `com.wbd.stream/com.wbd.beam.BeamActivity`.
 - Homepage paths like `www.max.com/shows/{slug}/{uuid}` become `play.max.com/show/{uuid}`.
 - Stored `web_url` values may still use legacy `hbomax.com` hosts; matching and rewrite happen at play time.
 

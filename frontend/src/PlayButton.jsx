@@ -4,34 +4,28 @@ import PlayArrow from '@mui/icons-material/PlayArrow';
 import Api from './service/api';
 import { MessageContext } from './context/MessageContext';
 
-function PlayButton({
-  player, id, disabled = false,
-}) {
+function PlayButton({ id, disabled = false }) {
   const messageContext = useContext(MessageContext);
   const api = new Api(messageContext);
   const playAction = async () => {
-    if (player === 'browser') {
-      // Open synchronously to preserve the user-gesture context (avoids popup blockers),
-      // then navigate the window once the API returns the target URL.
-      const win = window.open('', 'watchlist_view_window');
-      try {
-        const result = await api.play(player, id);
-        if (result?.uri) {
-          if (win) {
-            win.location = result.uri;
-          } else {
-            window.open(result.uri, 'watchlist_view_window');
-          }
-        } else if (win) {
-          win.close();
+    // Open synchronously to preserve the user-gesture context (avoids popup blockers),
+    // then navigate the window once the API returns the target URL.
+    const win = window.open('', 'watchlist_view_window');
+    try {
+      const result = await api.play('browser', id);
+      if (result?.uri) {
+        if (win) {
+          win.location = result.uri;
+        } else {
+          window.open(result.uri, 'watchlist_view_window', 'noreferrer');
         }
-      } catch (e) {
-        if (win && !win.closed) win.close();
-        throw e;
+      } else if (win) {
+        win.close();
       }
-      return;
+    } catch (e) {
+      if (win && !win.closed) win.close();
+      throw e;
     }
-    await api.play(player, id);
   };
 
   return (
