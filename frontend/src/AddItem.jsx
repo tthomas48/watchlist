@@ -15,7 +15,7 @@ import { useForm } from 'react-hook-form';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import { getTraktId, getTitle, getTraktIds } from './traktDisplay';
-import { useStreamingSettingsDialog } from './StreamingSettingsDialog';
+import { useStreamingServicesDialog } from './StreamingServicesDialog';
 import PeopleMultiSelect from './PeopleMultiSelect';
 
 function streamingAvailabilityLines(data) {
@@ -39,7 +39,7 @@ function streamingAvailabilityLines(data) {
 function StreamingAvailabilityBlock({
   query, streamMode, onStreamModeChange, providerPick, onProviderPick,
 }) {
-  const { openDialog } = useStreamingSettingsDialog();
+  const { openDialog } = useStreamingServicesDialog();
   const modeToggle = (
     <ToggleButtonGroup
       exclusive

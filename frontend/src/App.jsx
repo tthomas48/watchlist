@@ -18,7 +18,8 @@ import Api from './service/api';
 import ListPicker from './ListPicker';
 import PlayerPicker from './PlayerPicker';
 import CheckEpisodesButton from './CheckEpisodesButton';
-import { StreamingSettingsProvider, StreamingSettingsMenuItem } from './StreamingSettingsDialog';
+import { SettingsProvider, SettingsMenuItem } from './SettingsDialog';
+import { StreamingServicesProvider, StreamingServicesMenuItem } from './StreamingServicesDialog';
 import ShowHiddenButton from './ShowHiddenButton';
 import ShowMissingUrlsButton from './ShowMissingUrlsButton';
 import ReconnectButton from './ReconnectButton';
@@ -207,7 +208,8 @@ function App() {
     <Container maxWidth={false} sx={{ bgcolor: 'background.default', minHeight: '100vh', marginBottom: '80px' }}>
       <WatchableEditProvider>
       <MessageContextWrapper>
-      <StreamingSettingsProvider>
+      <SettingsProvider>
+      <StreamingServicesProvider>
       <WatchableDetailProvider>
         <AppBar
           position="static"
@@ -313,7 +315,8 @@ function App() {
                     <ReconnectButton player={player}></ReconnectButton>
                   </MenuItem>
                   )}
-                  <StreamingSettingsMenuItem onMenuClose={handleClose} />
+                  <StreamingServicesMenuItem onMenuClose={handleClose} />
+                  <SettingsMenuItem onMenuClose={handleClose} />
                   <MenuItem onClick={handleClose}>
                     <Button
                       aria-label="logout"
@@ -407,7 +410,8 @@ function App() {
           </Grid>
         </Box>
       </WatchableDetailProvider>
-      </StreamingSettingsProvider>
+      </StreamingServicesProvider>
+      </SettingsProvider>
       </MessageContextWrapper>
       </WatchableEditProvider>
     </Container >

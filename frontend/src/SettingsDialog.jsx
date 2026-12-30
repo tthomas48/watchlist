@@ -5,39 +5,39 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Dialog, DialogTitle, DialogContent, Tab, Tabs, Box, MenuItem, Button,
 } from '@mui/material';
-import StreamIcon from '@mui/icons-material/Stream';
-import StreamingAccess from './StreamingAccess';
+import SettingsIcon from '@mui/icons-material/Settings';
 import Settings from './Settings';
 import MoodsSettings from './MoodsSettings';
 import PeopleSettings from './PeopleSettings';
 import AccountSettings from './AccountSettings';
 
-const StreamingSettingsContext = createContext(null);
+const SettingsDialogContext = createContext(null);
 
 function TabPanel({ children, value, index }) {
+  if (value !== index) return null;
   return (
-    <div
+    <Box
       role="tabpanel"
-      hidden={value !== index}
-      id={`streaming-settings-tabpanel-${index}`}
+      id={`settings-tabpanel-${index}`}
+      sx={{ pt: 1, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
     >
-      {value === index ? <Box sx={{ pt: 1 }}>{children}</Box> : null}
-    </div>
+      {children}
+    </Box>
   );
 }
 
-export function useStreamingSettingsDialog() {
-  const ctx = useContext(StreamingSettingsContext);
+export function useSettingsDialog() {
+  const ctx = useContext(SettingsDialogContext);
   if (!ctx) {
-    throw new Error('useStreamingSettingsDialog must be used within StreamingSettingsProvider');
+    throw new Error('useSettingsDialog must be used within SettingsProvider');
   }
   return ctx;
 }
 
-export function StreamingSettingsProvider({ children }) {
+export function SettingsProvider({ children }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState(0);
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   const openDialog = useCallback((initialTab = 0) => {
     setTab(initialTab);
@@ -48,13 +48,13 @@ export function StreamingSettingsProvider({ children }) {
     setOpen(false);
   }, []);
 
+  const atproto = searchParams.get('atproto');
   useEffect(() => {
-    const atproto = searchParams.get('atproto');
     if (!atproto) return;
     if (atproto === 'confirm' || atproto === 'linked' || atproto === 'error') {
-      openDialog(4);
+      openDialog(3);
     }
-  }, [searchParams, openDialog]);
+  }, [atproto, openDialog]);
 
   const value = useMemo(
     () => ({ openDialog, closeDialog, open, tab, setTab }),
@@ -62,7 +62,7 @@ export function StreamingSettingsProvider({ children }) {
   );
 
   return (
-    <StreamingSettingsContext.Provider value={value}>
+    <SettingsDialogContext.Provider value={value}>
       {children}
       <Dialog
         open={open}
@@ -70,84 +70,79 @@ export function StreamingSettingsProvider({ children }) {
         maxWidth="md"
         fullWidth
         scroll="paper"
-        aria-labelledby="streaming-settings-dialog-tabs"
+        aria-labelledby="settings-dialog-tabs"
       >
-        <DialogTitle id="streaming-settings-dialog-tabs" sx={{ pb: 0 }}>
+        <DialogTitle id="settings-dialog-tabs" sx={{ pb: 0 }}>
           <Tabs
             value={tab}
             onChange={(_, newValue) => setTab(newValue)}
             aria-label="Settings"
           >
             <Tab
-              label="Streaming"
-              id="streaming-settings-tab-0"
-              aria-controls="streaming-settings-tabpanel-0"
-            />
-            <Tab
-              label="Google TV"
-              id="streaming-settings-tab-1"
-              aria-controls="streaming-settings-tabpanel-1"
+              label="People"
+              id="settings-tab-0"
+              aria-controls="settings-tabpanel-0"
             />
             <Tab
               label="Moods"
-              id="streaming-settings-tab-2"
-              aria-controls="streaming-settings-tabpanel-2"
+              id="settings-tab-1"
+              aria-controls="settings-tabpanel-1"
             />
             <Tab
-              label="People"
-              id="streaming-settings-tab-3"
-              aria-controls="streaming-settings-tabpanel-3"
+              label="Remote ADB"
+              id="settings-tab-2"
+              aria-controls="settings-tabpanel-2"
             />
             <Tab
               label="Account"
-              id="streaming-settings-tab-4"
-              aria-controls="streaming-settings-tabpanel-4"
+              id="settings-tab-3"
+              aria-controls="settings-tabpanel-3"
             />
           </Tabs>
         </DialogTitle>
         <DialogContent
           dividers
           sx={{
-            minHeight: { xs: 280, sm: 400 },
+            height: { xs: '60vh', sm: 480 },
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
           }}
         >
           <TabPanel value={tab} index={0}>
-            <StreamingAccess onClose={closeDialog} embedded />
-          </TabPanel>
-          <TabPanel value={tab} index={1}>
-            <Settings onClose={closeDialog} embedded />
-          </TabPanel>
-          <TabPanel value={tab} index={2}>
-            <MoodsSettings onClose={closeDialog} embedded />
-          </TabPanel>
-          <TabPanel value={tab} index={3}>
             <PeopleSettings onClose={closeDialog} embedded />
           </TabPanel>
-          <TabPanel value={tab} index={4}>
+          <TabPanel value={tab} index={1}>
+            <MoodsSettings onClose={closeDialog} embedded />
+          </TabPanel>
+          <TabPanel value={tab} index={2}>
+            <Settings onClose={closeDialog} embedded />
+          </TabPanel>
+          <TabPanel value={tab} index={3}>
             <AccountSettings onClose={closeDialog} embedded />
           </TabPanel>
         </DialogContent>
       </Dialog>
-    </StreamingSettingsContext.Provider>
+    </SettingsDialogContext.Provider>
   );
 }
 
-export function StreamingSettingsMenuItem({ onMenuClose }) {
-  const { openDialog } = useStreamingSettingsDialog();
+export function SettingsMenuItem({ onMenuClose }) {
+  const { openDialog } = useSettingsDialog();
   return (
     <MenuItem disableRipple sx={{ py: 0.5 }}>
       <Button
-        aria-label="streaming and Google TV settings"
+        aria-label="settings"
         color="primary"
         fullWidth
-        startIcon={<StreamIcon />}
+        startIcon={<SettingsIcon />}
         onClick={() => {
           onMenuClose();
           openDialog(0);
         }}
         sx={{ justifyContent: 'flex-start', textTransform: 'none' }}
       >
-        SETTINGS
+        Settings...
       </Button>
     </MenuItem>
   );

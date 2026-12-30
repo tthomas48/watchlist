@@ -167,11 +167,15 @@ function MoodsSettings({ onClose, embedded }) {
   return (
     <Paper
       variant="outlined"
-      sx={embedded ? { p: 2, boxShadow: 'none' } : { p: 4 }}
+      sx={embedded ? {
+        p: 2, boxShadow: 'none',
+        display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, boxSizing: 'border-box',
+      } : { p: 4 }}
     >
-      <Stack spacing={3}>
-        <Box>
-          <Typography variant="subtitle1" gutterBottom>Moods</Typography>
+      <Box sx={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+        <Stack spacing={3}>
+          <Box>
+            <Typography variant="subtitle1" gutterBottom>Moods</Typography>
           <Stack spacing={1}>
             {moods.map((m) => (
               <Stack key={m.slug} direction="row" spacing={1} alignItems="center">
@@ -266,12 +270,13 @@ function MoodsSettings({ onClose, embedded }) {
           )}
         </Box>
 
-        <DialogTabActions
-          onClose={onClose}
-          onSave={() => saveMutation.mutate()}
-          savePending={saveMutation.isPending}
-        />
-      </Stack>
+        </Stack>
+      </Box>
+      <DialogTabActions
+        onClose={onClose}
+        onSave={() => saveMutation.mutate()}
+        savePending={saveMutation.isPending}
+      />
     </Paper>
   );
 }

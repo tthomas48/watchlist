@@ -15,7 +15,6 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadIcon from '@mui/icons-material/Download';
 import VpnKeyIcon from '@mui/icons-material/VpnKey';
-import LogoutIcon from '@mui/icons-material/Logout';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import DialogTabActions from './DialogTabActions';
@@ -144,16 +143,6 @@ function AccountSettings({ onClose, embedded }) {
     }
   };
 
-  const handleSignOut = async () => {
-    try {
-      await Api.logout();
-    } catch (e) {
-      sendMessage(e.message, 'error');
-      return;
-    }
-    navigate('/login', { replace: true });
-  };
-
   const handleExport = async () => {
     let objectUrl;
     try {
@@ -195,9 +184,13 @@ function AccountSettings({ onClose, embedded }) {
   return (
     <Paper
       variant="outlined"
-      sx={embedded ? { p: 2, boxShadow: 'none' } : { padding: 4, m: 2 }}
+      sx={embedded ? {
+        p: 2, boxShadow: 'none',
+        display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, boxSizing: 'border-box',
+      } : { padding: 4, m: 2 }}
     >
-      <Stack direction="column" spacing={3}>
+      <Box sx={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+        <Stack direction="column" spacing={3}>
         {!embedded && (
           <Typography variant="h6">Account</Typography>
         )}
@@ -343,22 +336,13 @@ function AccountSettings({ onClose, embedded }) {
           )}
         </Box>
         <Divider />
-        <DialogTabActions
-          onClose={leave}
-          closeLabel={onClose ? 'Close' : 'Back'}
-          saveDisabled
-          extraActions={(
-            <Button
-              variant="outlined"
-              color="inherit"
-              startIcon={<LogoutIcon />}
-              onClick={handleSignOut}
-            >
-              Sign out
-            </Button>
-          )}
-        />
-      </Stack>
+        </Stack>
+      </Box>
+      <DialogTabActions
+        onClose={leave}
+        closeLabel={onClose ? 'Close' : 'Back'}
+        saveDisabled
+      />
 
       <Dialog
         open={labelDialogOpen}
