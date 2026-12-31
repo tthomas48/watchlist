@@ -42,6 +42,7 @@ function CommentButton({
           label="Comment"
           multiline
           maxRows={4}
+          fullWidth
           {...register('comment')}
           defaultValue={item.comment}
         />

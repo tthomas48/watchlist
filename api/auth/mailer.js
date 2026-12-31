@@ -1,4 +1,5 @@
 const debug = require('debug')('watchlist:mailer');
+const { getAppName } = require('../app_name');
 
 /**
  * Public base URL for links in email (APP_URL supersedes the legacy
@@ -69,9 +70,9 @@ async function sendMail({
 async function sendLoginLinkEmail(account, linkUrl) {
   return sendMail({
     to: String(account.email),
-    subject: 'Your Watchlist sign-in link',
+    subject: `Your ${getAppName()} sign-in link`,
     text: [
-      'Sign in to Watchlist by opening this link:',
+      `Sign in to ${getAppName()} by opening this link:`,
       '',
       linkUrl,
       '',
@@ -95,9 +96,9 @@ async function sendLoginNotificationEmail(account) {
   }
   return sendMail({
     to: String(account.email),
-    subject: 'New sign-in to your Watchlist account',
+    subject: `New sign-in to your ${getAppName()} account`,
     text: [
-      'A new sign-in link was just used to access your Watchlist account.',
+      `A new sign-in link was just used to access your ${getAppName()} account.`,
       '',
       'If this was you, no action is needed.',
       'If this was not you, someone may have access to your mailbox:',
@@ -120,9 +121,9 @@ async function sendEmailChangeNoticeEmail(oldEmail) {
   }
   return sendMail({
     to: String(oldEmail),
-    subject: 'Your Watchlist email address was changed',
+    subject: `Your ${getAppName()} email address was changed`,
     text: [
-      'The email address on your Watchlist account was just changed.',
+      `The email address on your ${getAppName()} account was just changed.`,
       '',
       'If you requested this change, no action is needed.',
       'If you did not, someone may have access to your account:',
@@ -141,9 +142,9 @@ async function sendDeviceLoginEmail({ email, deviceName }, linkUrl) {
   const name = deviceName || 'a device';
   return sendMail({
     to: String(email),
-    subject: `Sign in to Watchlist on ${name}`,
+    subject: `Sign in to ${getAppName()} on ${name}`,
     text: [
-      `Sign in to Watchlist on ${name} by opening this link:`,
+      `Sign in to ${getAppName()} on ${name} by opening this link:`,
       '',
       linkUrl,
       '',
@@ -167,7 +168,7 @@ async function sendDeviceApprovedNoticeEmail(account, deviceName) {
     to: String(account.email),
     subject: `New device signed in: ${deviceName}`,
     text: [
-      `A device named "${deviceName}" was just approved for your Watchlist account.`,
+      `A device named "${deviceName}" was just approved for your ${getAppName()} account.`,
       '',
       'If this was you, no action is needed.',
       'If this was not you, revoke the token under Settings → API tokens.',
@@ -189,9 +190,9 @@ async function sendPasskeyRevokedEmail(account, passkeyName) {
   const label = passkeyName || 'A passkey';
   return sendMail({
     to: String(account.email),
-    subject: 'A Watchlist passkey was revoked',
+    subject: `A ${getAppName()} passkey was revoked`,
     text: [
-      `${label} on your Watchlist account was revoked because it looked like a cloned authenticator.`,
+      `${label} on your ${getAppName()} account was revoked because it looked like a cloned authenticator.`,
       '',
       'You can still sign in with an email link, then add a new passkey under Settings.',
       'If you did not expect this, secure your mailbox and review your account.',

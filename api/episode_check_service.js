@@ -231,6 +231,13 @@ async function syncStaleStreamingSnapshots(models, listId, { maxItems = 15 } = {
     }
   }
 
+  // External MotN refresh is opt-in to avoid burning limited API quota automatically.
+  const autoRefresh = String(process.env.STREAMING_AVAILABILITY_AUTO_REFRESH || '').trim().toLowerCase() === 'true';
+  if (!autoRefresh) {
+    debug('syncStaleStreamingSnapshots: skipping automatic MotN refresh (set STREAMING_AVAILABILITY_AUTO_REFRESH=true to enable)');
+    return;
+  }
+
   let refreshed = 0;
   for (let i = 0; i < watchables.length && refreshed < maxItems; i += 1) {
     const w = watchables[i];

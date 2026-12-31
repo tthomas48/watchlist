@@ -4,19 +4,23 @@ import {
   Navigate,
   Outlet,
   useLocation,
+  useNavigate,
 } from 'react-router-dom';
 import {
   Typography, Toolbar, Container, AppBar, IconButton, Menu, MenuItem, Box,
-  ToggleButton, ToggleButtonGroup, Tooltip,
+  ToggleButton, ToggleButtonGroup, Tooltip, Button,
 } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import Grid from '@mui/material/Grid';
 import MenuIcon from '@mui/icons-material/Menu';
+import LogoutIcon from '@mui/icons-material/Logout';
 import Api from './service/api';
 import ListPicker from './ListPicker';
 import CheckEpisodesButton from './CheckEpisodesButton';
-import { StreamingSettingsProvider, StreamingSettingsMenuItem } from './StreamingSettingsDialog';
+import { SettingsProvider, SettingsMenuItem } from './SettingsDialog';
+import { StreamingServicesProvider, StreamingServicesMenuItem } from './StreamingServicesDialog';
 import ShowHiddenButton from './ShowHiddenButton';
+import ShowMissingUrlsButton from './ShowMissingUrlsButton';
 import SortPicker from './SortPicker';
 import BrowseFilterSummary from './BrowseFilterSummary';
 import AddItem from './AddItem';
@@ -26,10 +30,12 @@ import MessageContextWrapper from './context/MessageContext';
 import { WatchableEditProvider, useWatchableEdit } from './WatchableEditDialog';
 import { WatchableDetailProvider, useWatchableDetail } from './WatchableDetailDialog';
 import { defaultBrowseFilters } from './browseFilters';
+import useAppName from './hooks/useAppName';
 
 function AppTitle() {
   const { closeEdit } = useWatchableEdit();
   const { closeDetail } = useWatchableDetail();
+  const appName = useAppName();
 
   return (
     <Typography
@@ -43,6 +49,8 @@ function AppTitle() {
       }}
       sx={{
         flexShrink: 0,
+        width: { xs: '100%', sm: 'auto' },
+        textAlign: { xs: 'center', sm: 'left' },
         color: 'inherit',
         textDecoration: 'none',
         cursor: 'pointer',
@@ -51,7 +59,7 @@ function AppTitle() {
         },
       }}
     >
-      Watchlist
+      {appName}
     </Typography>
   );
 }
@@ -110,6 +118,7 @@ function useAuthBootstrap() {
 
 function App() {
   const auth = useAuthBootstrap();
+  const navigate = useNavigate();
   const [anchorEl, setAnchorEl] = useState(null);
   const open = Boolean(anchorEl);
   const handleClick = (event) => {
@@ -117,6 +126,14 @@ function App() {
   };
   const handleClose = () => {
     setAnchorEl(null);
+  };
+  const handleLogout = async () => {
+    try {
+      await Api.logout();
+    } catch (e) {
+      // ignore; still clear local session by navigating
+    }
+    navigate('/login', { replace: true });
   };
 
   const [list, setList] = useLocalStorage(listStorageKey, '');
@@ -187,7 +204,8 @@ function App() {
     <Container maxWidth={false} sx={{ bgcolor: 'background.default', minHeight: '100vh', marginBottom: '80px' }}>
       <WatchableEditProvider>
       <MessageContextWrapper>
-      <StreamingSettingsProvider>
+      <SettingsProvider>
+      <StreamingServicesProvider>
       <WatchableDetailProvider>
         <AppBar
           position="static"
@@ -213,13 +231,21 @@ function App() {
                 sx={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 2,
-                  flexWrap: 'wrap',
-                  justifyContent: 'flex-end',
-                  ml: 'auto',
+                  gap: { xs: 1, sm: 2 },
+                  flexWrap: 'nowrap',
+                  justifyContent: { xs: 'stretch', sm: 'flex-end' },
+                  ml: { xs: 0, sm: 'auto' },
+                  width: { xs: '100%', sm: 'auto' },
+                  minWidth: 0,
                 }}
               >
-                <Box sx={{ minWidth: 160, maxWidth: 280 }}>
+                <Box sx={{
+                  flex: { xs: '1 1 0', sm: '0 0 auto' },
+                  minWidth: { xs: 0, sm: 160 },
+                  maxWidth: { xs: 'none', sm: 280 },
+                  width: { sm: 280 },
+                }}
+                >
                   <ListPicker list={list} setList={setList} />
                 </Box>
                 <IconButton
@@ -230,6 +256,7 @@ function App() {
                   onClick={handleClick}
                   color="inherit"
                   edge="end"
+                  sx={{ flexShrink: 0 }}
                 >
                   <MenuIcon />
                 </IconButton>
@@ -238,8 +265,10 @@ function App() {
                   anchorEl={anchorEl}
                   open={open}
                   onClose={handleClose}
-                  MenuListProps={{
-                    'aria-labelledby': 'basic-button',
+                  slotProps={{
+                    list: {
+                      'aria-labelledby': 'basic-button',
+                    },
                   }}
                 >
                   <MenuItem onClick={handleClose}>
@@ -262,7 +291,24 @@ function App() {
                     <ShowHiddenButton showHidden={showHidden}
                       setShowHidden={setShowHidden}></ShowHiddenButton>
                   </MenuItem>
-                  <StreamingSettingsMenuItem onMenuClose={handleClose} />
+                  <MenuItem onClick={handleClose}>
+                    <ShowMissingUrlsButton
+                      showMissingUrls={Boolean(browseFilters?.videoStoreMode)}
+                      setShowMissingUrls={setVideoStoreMode}
+                    />
+                  </MenuItem>
+                  <StreamingServicesMenuItem onMenuClose={handleClose} />
+                  <SettingsMenuItem onMenuClose={handleClose} />
+                  <MenuItem onClick={handleClose}>
+                    <Button
+                      aria-label="logout"
+                      color="secondary"
+                      onClick={handleLogout}
+                      startIcon={<LogoutIcon />}
+                    >
+                      Logout
+                    </Button>
+                  </MenuItem>
                 </Menu>
               </Box>
             </Toolbar>
@@ -320,23 +366,33 @@ function App() {
                 </ToggleButton>
               </Tooltip>
               <Box sx={{ flexShrink: 0, ml: { xs: 0, sm: 'auto' } }}>
-                <AddItem list={list} />
+                <AddItem
+                  list={list}
+                  videoStoreMode={Boolean(browseFilters?.videoStoreMode)}
+                  onEnableVideoStore={() => setVideoStoreMode(true)}
+                />
               </Box>
             </Toolbar>
           </Container>
         </AppBar>
         <Box sx={{ bgcolor: 'background.default', p: 1 }}>
-          <Grid container spacing={2} className="App">
+          <Grid container spacing={2}>
             <Grid size={12}>
               <Outlet context={{
-                list, showHidden, sort, browseFilters, setBrowseFilters,
+                list,
+                showHidden,
+                sort,
+                browseFilters,
+                setBrowseFilters,
+                setVideoStoreMode,
               }}
               />
             </Grid>
           </Grid>
         </Box>
       </WatchableDetailProvider>
-      </StreamingSettingsProvider>
+      </StreamingServicesProvider>
+      </SettingsProvider>
       </MessageContextWrapper>
       </WatchableEditProvider>
     </Container >

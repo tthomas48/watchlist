@@ -15,9 +15,9 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadIcon from '@mui/icons-material/Download';
 import VpnKeyIcon from '@mui/icons-material/VpnKey';
-import LogoutIcon from '@mui/icons-material/Logout';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
+import DialogTabActions from './DialogTabActions';
 
 /** @param {string} value @returns {string|null} formatted date or null */
 function formatTimestamp(value) {
@@ -143,16 +143,6 @@ function AccountSettings({ onClose, embedded }) {
     }
   };
 
-  const handleSignOut = async () => {
-    try {
-      await Api.logout();
-    } catch (e) {
-      sendMessage(e.message, 'error');
-      return;
-    }
-    navigate('/login', { replace: true });
-  };
-
   const handleExport = async () => {
     let objectUrl;
     try {
@@ -194,9 +184,13 @@ function AccountSettings({ onClose, embedded }) {
   return (
     <Paper
       variant="outlined"
-      sx={embedded ? { p: 2, boxShadow: 'none' } : { padding: 4, m: 2 }}
+      sx={embedded ? {
+        p: 2, boxShadow: 'none',
+        display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, boxSizing: 'border-box',
+      } : { padding: 4, m: 2 }}
     >
-      <Stack direction="column" spacing={3}>
+      <Box sx={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+        <Stack direction="column" spacing={3}>
         {!embedded && (
           <Typography variant="h6">Account</Typography>
         )}
@@ -342,19 +336,13 @@ function AccountSettings({ onClose, embedded }) {
           )}
         </Box>
         <Divider />
-        <Stack direction="row" spacing={2}>
-          <Button
-            variant="outlined"
-            startIcon={<LogoutIcon />}
-            onClick={handleSignOut}
-          >
-            Sign out
-          </Button>
-          <Button variant="outlined" onClick={leave}>
-            {onClose ? 'Close' : 'Back'}
-          </Button>
         </Stack>
-      </Stack>
+      </Box>
+      <DialogTabActions
+        onClose={leave}
+        closeLabel={onClose ? 'Close' : 'Back'}
+        saveDisabled
+      />
 
       <Dialog
         open={labelDialogOpen}
@@ -398,7 +386,7 @@ function AccountSettings({ onClose, embedded }) {
           <TextField
             fullWidth
             value={createdToken?.token || ''}
-            InputProps={{ readOnly: true }}
+            slotProps={{ input: { readOnly: true } }}
           />
           {copyState && <Alert severity="success" sx={{ mt: 1 }}>{copyState}</Alert>}
         </DialogContent>

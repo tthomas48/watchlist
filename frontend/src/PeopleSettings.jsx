@@ -19,6 +19,7 @@ import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import PersonAvatar from './PersonAvatar';
 import AvatarCropDialog from './AvatarCropDialog';
+import DialogTabActions from './DialogTabActions';
 
 function PeopleSettings({ onClose, embedded }) {
   const messageContext = useContext(MessageContext);
@@ -161,9 +162,13 @@ function PeopleSettings({ onClose, embedded }) {
   return (
     <Paper
       variant="outlined"
-      sx={embedded ? { p: 2, boxShadow: 'none' } : { p: 4 }}
+      sx={embedded ? {
+        p: 2, boxShadow: 'none',
+        display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, boxSizing: 'border-box',
+      } : { p: 4 }}
     >
-      <Stack spacing={2.5}>
+      <Box sx={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+        <Stack spacing={2.5}>
         <Box>
           <Typography variant="subtitle1" gutterBottom>People</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
@@ -257,12 +262,14 @@ function PeopleSettings({ onClose, embedded }) {
           </Stack>
         </Box>
 
-        {onClose && !embedded && (
-          <Box>
-            <Button onClick={onClose}>Close</Button>
-          </Box>
-        )}
-      </Stack>
+        </Stack>
+      </Box>
+      {onClose && (
+        <DialogTabActions
+          onClose={onClose}
+          saveDisabled
+        />
+      )}
 
       <AvatarCropDialog
         open={Boolean(cropSession)}

@@ -93,12 +93,13 @@ function PeopleMultiSelect({
           {option.isNew ? option.name : option.name}
         </li>
       )}
-      renderTags={(tagValue, getTagProps) => tagValue.map((option, index) => {
+      renderValue={(tagValue, getItemProps) => tagValue.map((option, index) => {
         const src = personAvatarSrc(option);
+        const { key, ...itemProps } = getItemProps({ index });
         return (
           <Chip
-            {...getTagProps({ index })}
-            key={option.id}
+            key={key}
+            {...itemProps}
             size="small"
             avatar={(
               <Avatar src={src || undefined} alt="">
@@ -110,7 +111,7 @@ function PeopleMultiSelect({
         );
       })}
       renderInput={(params) => (
-        <TextField {...params} variant="standard" label={label} />
+        <TextField {...params} variant="standard" label={label} fullWidth />
       )}
     />
   );

@@ -47,7 +47,7 @@ function Watchlist() {
   const api = new Api(messageContext);
   const queryClient = useQueryClient();
   const {
-    list, showHidden, sort, browseFilters, setBrowseFilters,
+    list, showHidden, sort, browseFilters, setBrowseFilters, setVideoStoreMode,
   } = useOutletContext();
 
   const filterQuery = browseFiltersToQuery(browseFilters);
@@ -102,10 +102,28 @@ function Watchlist() {
           {!isLoading && !isError && items.length === 0 && (
             <Box sx={{ py: 6, textAlign: 'center' }}>
               <Typography variant="h6" gutterBottom>
-                No titles match
+                {(!filtersActive && !browseFilters?.videoStoreMode)
+                  ? 'No titles match. Missing URLs are hidden.'
+                  : 'No titles match'}
               </Typography>
               {filtersActive && (
                 <Button onClick={clearFilters}>Clear filters</Button>
+              )}
+              {!filtersActive && !browseFilters?.videoStoreMode && (
+                <Button
+                  onClick={() => {
+                    if (typeof setVideoStoreMode === 'function') {
+                      setVideoStoreMode(true);
+                    } else {
+                      setBrowseFilters((prev) => ({
+                        ...(prev && typeof prev === 'object' ? prev : defaultBrowseFilters()),
+                        videoStoreMode: true,
+                      }));
+                    }
+                  }}
+                >
+                  Show missing URLs
+                </Button>
               )}
             </Box>
           )}

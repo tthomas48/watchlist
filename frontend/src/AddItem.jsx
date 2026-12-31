@@ -15,8 +15,9 @@ import { useForm } from 'react-hook-form';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import { getTraktId, getTitle, getTraktIds } from './traktDisplay';
-import { useStreamingSettingsDialog } from './StreamingSettingsDialog';
+import { useStreamingServicesDialog } from './StreamingServicesDialog';
 import PeopleMultiSelect from './PeopleMultiSelect';
+import TabPanel from './TabPanel';
 
 function streamingAvailabilityLines(data) {
   if (!data?.ok || !data.show?.streamingOptions) {
@@ -39,7 +40,7 @@ function streamingAvailabilityLines(data) {
 function StreamingAvailabilityBlock({
   query, streamMode, onStreamModeChange, providerPick, onProviderPick,
 }) {
-  const { openDialog } = useStreamingSettingsDialog();
+  const { openDialog } = useStreamingServicesDialog();
   const modeToggle = (
     <ToggleButtonGroup
       exclusive
@@ -60,7 +61,22 @@ function StreamingAvailabilityBlock({
   );
 
   if (!query.isFetched && !query.isFetching) {
-    return null;
+    return (
+      <Box sx={{ mt: 2 }}>
+        {modeToggle}
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => query.refetch()}
+          disabled={!query.isEnabled && false}
+        >
+          Check availability
+        </Button>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+          Manual lookup (uses streaming API quota).
+        </Typography>
+      </Box>
+    );
   }
   if (query.isFetching) {
     return (
@@ -269,19 +285,7 @@ function rowYear(row) {
 const ADD_TAB_TRAKT = 0;
 const ADD_TAB_LOCAL = 1;
 
-function AddDialogTabPanel({ children, value, index }) {
-  return (
-    <div
-      role="tabpanel"
-      hidden={value !== index}
-      id={`add-item-tabpanel-${index}`}
-    >
-      {value === index ? <Box sx={{ pt: 1 }}>{children}</Box> : null}
-    </div>
-  );
-}
-
-const AddItem = ({ list }) => {
+const AddItem = ({ list, videoStoreMode = false, onEnableVideoStore }) => {
   const messageContext = useContext(MessageContext);
   const api = new Api(messageContext);
   const queryClient = useQueryClient();
@@ -328,7 +332,8 @@ const AddItem = ({ list }) => {
   const streamingQuery = useQuery({
     queryKey: ['streaming-availability', 'trakt-add', streamParams, streamMode],
     queryFn: () => api.getStreamingAvailability({ ...streamParams, mode: streamMode }),
-    enabled: Boolean(streamParams),
+    enabled: false,
+    retry: false,
   });
 
   const handleClose = () => {
@@ -428,18 +433,40 @@ const AddItem = ({ list }) => {
     },
   });
 
-  const afterAddSuccess = () => {
+  const ensureVisibleAfterAdd = (watchable, { pickedProviderLink = null } = {}) => {
+    const hasPlayUrl = Boolean(watchable?.web_url || pickedProviderLink);
+    if (hasPlayUrl) {
+      return;
+    }
+    if (!videoStoreMode && typeof onEnableVideoStore === 'function') {
+      onEnableVideoStore();
+      messageContext.sendMessage({
+        message: 'No play link yet — showing Video Store items. Use Edit to add a URL later.',
+        severity: 'info',
+        open: true,
+      });
+      return;
+    }
+    messageContext.sendMessage({
+      message: 'No play link yet. Use Edit to add a URL later.',
+      severity: 'info',
+      open: true,
+    });
+  };
+
+  const finishAdd = (watchable, opts = {}) => {
     queryClient.invalidateQueries({ queryKey: ['watchlist'] });
+    ensureVisibleAfterAdd(watchable, opts);
     closeAddDialog();
     handleClose();
   };
 
-  const handleAddError = (e) => {
+  const handleAddError = (e, opts = {}) => {
     // handleResponse already surfaced the toast. A duplicate add (409) is
     // effectively a success state — the title is on the list — so close
     // and refresh like a normal add instead of dead-ending the dialog.
     if (/is already on/.test(String(e?.message || ''))) {
-      afterAddSuccess();
+      finishAdd(e?.data?.watchable, opts);
     }
   };
 
@@ -463,7 +490,7 @@ const AddItem = ({ list }) => {
         </Tabs>
       </DialogTitle>
       <DialogContent dividers>
-        <AddDialogTabPanel value={addTab} index={ADD_TAB_TRAKT}>
+        <TabPanel value={addTab} index={ADD_TAB_TRAKT} idBase="add-item" sx={{ pt: 1 }}>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           Choose movies, TV shows, or both, then search Trakt.
         </Typography>
@@ -553,8 +580,8 @@ const AddItem = ({ list }) => {
             onProviderPick={setProviderPick}
           />
         )}
-        </AddDialogTabPanel>
-        <AddDialogTabPanel value={addTab} index={ADD_TAB_LOCAL}>
+        </TabPanel>
+        <TabPanel value={addTab} index={ADD_TAB_LOCAL} idBase="add-item" sx={{ pt: 1 }}>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Add a title that is not linked to Trakt (manual entry only). This is generally
           used for things like YouTube or Kanopy videos.
@@ -569,7 +596,7 @@ const AddItem = ({ list }) => {
           maxRows={4}
           {...register('title')}
         />
-        </AddDialogTabPanel>
+        </TabPanel>
         <Box sx={{ mt: 2 }}>
           <PeopleMultiSelect
             value={selectedPeople}
@@ -584,8 +611,8 @@ const AddItem = ({ list }) => {
           variant="contained"
           disabled={!pickedRow || addTraktMutation.isPending}
           onClick={() => addTraktMutation.mutate(undefined, {
-            onSuccess: afterAddSuccess,
-            onError: handleAddError,
+            onSuccess: (data) => finishAdd(data, { pickedProviderLink: providerPick?.link }),
+            onError: (e) => handleAddError(e, { pickedProviderLink: providerPick?.link }),
           })}
         >
           Add to list
@@ -598,7 +625,10 @@ const AddItem = ({ list }) => {
             createMutation.isPending
             || !String(localTitleValue || '').trim()
           }
-          onClick={() => createMutation.mutate(undefined, { onSuccess: afterAddSuccess })}
+          onClick={() => createMutation.mutate(undefined, {
+            onSuccess: (data) => finishAdd(data),
+            onError: (e) => handleAddError(e),
+          })}
         >
           Save
         </Button>
@@ -623,8 +653,10 @@ const AddItem = ({ list }) => {
       </Button>
       <StyledMenu
         id="demo-customized-menu"
-        MenuListProps={{
-          'aria-labelledby': 'demo-customized-button',
+        slotProps={{
+          list: {
+            'aria-labelledby': 'demo-customized-button',
+          },
         }}
         anchorEl={anchorEl}
         open={open}

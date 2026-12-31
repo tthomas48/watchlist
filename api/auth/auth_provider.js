@@ -9,6 +9,7 @@ const { parseBearerToken } = require('./require_auth');
 const { perAccountLimiter, POLICIES, respondRateLimited } = require('../rate_limit');
 const { metaDb } = require('../meta_db');
 const { tenantManager } = require('../tenants/manager');
+const { getAppName } = require('../app_name');
 
 /**
  * Atmosphere-first auth provider.
@@ -88,7 +89,7 @@ class AuthProvider {
 
     apiRouter.get('/auth/status', (req, res) => {
       models.Account.count().then((count) => {
-        res.json({ setupRequired: false, hasAccounts: count > 0 });
+        res.json({ setupRequired: false, hasAccounts: count > 0, appName: getAppName() });
       }).catch(() => res.status(500).json({ message: 'status unavailable' }));
     });
 

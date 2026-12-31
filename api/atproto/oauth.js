@@ -179,10 +179,16 @@ async function getClient() {
       },
     };
 
+    const handleResolver = String(process.env.ATPROTO_HANDLE_RESOLVER || '').trim() || undefined;
+    if (handleResolver) {
+      debug(`using custom ATProto handle resolver: ${handleResolver}`);
+    }
+
     return new NodeOAuthClient({
       clientMetadata: clientMetadata(),
       keyset,
       requestLock,
+      ...(handleResolver ? { handleResolver } : {}),
       stateStore: {
         // Return the store promises: the client awaits them, and a dropped
         // `set` would hand out an authorize URL whose state row never lands

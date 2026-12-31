@@ -11,6 +11,7 @@ const {
 const { isoBase64URL } = require('@simplewebauthn/server/helpers');
 const { metaDb } = require('../meta_db');
 const mailer = require('./mailer');
+const { getAppName } = require('../app_name');
 
 const CHALLENGE_TTL_MS = 120 * 1000;
 
@@ -52,7 +53,8 @@ function rpId() {
  * @returns {string}
  */
 function rpName() {
-  return String(process.env.WEBAUTHN_RP_NAME || 'Watchlist').trim() || 'Watchlist';
+  const configured = process.env.WEBAUTHN_RP_NAME || getAppName();
+  return String(configured || 'Watchlist').trim() || 'Watchlist';
 }
 
 /**

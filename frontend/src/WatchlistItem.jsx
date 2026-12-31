@@ -21,9 +21,9 @@ import LiveTv from '@mui/icons-material/LiveTv';
 import OndemandVideo from '@mui/icons-material/OndemandVideo';
 import CommentIcon from '@mui/icons-material/Comment';
 import AddCommentIcon from '@mui/icons-material/AddComment';
+import Edit from '@mui/icons-material/Edit';
 import PlayButton from './PlayButton';
 import TrailerButton from './TrailerButton';
-import EditButton from './EditButton';
 import ViewOnTraktButton from './ViewOnTraktButton';
 import HideButton from './HideButton';
 import CommentButton from './CommentButton';
@@ -31,6 +31,7 @@ import ForRentTicketIcon from './ForRentTicketIcon';
 import { MessageContext } from './context/MessageContext';
 import Api from './service/api';
 import { useWatchableDetail } from './WatchableDetailDialog';
+import { useWatchableEdit } from './WatchableEditDialog';
 import PersonAvatar from './PersonAvatar';
 
 const overlayAlertSx = {
@@ -54,6 +55,7 @@ function WatchlistItem({
   const queryClient = useQueryClient();
   const api = new Api(messageContext);
   const { openDetail } = useWatchableDetail();
+  const { openEdit } = useWatchableEdit();
   const [anchorEl, setAnchorEl] = useState(null);
   const open = Boolean(anchorEl);
   const trailerTriggerRef = useRef(null);
@@ -302,8 +304,10 @@ function WatchlistItem({
           anchorEl={anchorEl}
           open={open}
           onClose={handleClose}
-          MenuListProps={{
-            'aria-labelledby': `watchlist-item-menu-${item.id}`,
+          slotProps={{
+            list: {
+              'aria-labelledby': `watchlist-item-menu-${item.id}`,
+            },
           }}
         >
           <MenuItem
@@ -330,7 +334,16 @@ function WatchlistItem({
               {item.comment ? 'Comment' : 'Add comment'}
             </Button>
           </MenuItem>
-          <MenuItem onClick={handleClose}><EditButton id={item.id} /></MenuItem>
+          <MenuItem
+            onClick={() => {
+              handleClose();
+              window.setTimeout(() => openEdit(item.id), 0);
+            }}
+          >
+            <Button startIcon={<Edit />} tabIndex={-1}>
+              Edit
+            </Button>
+          </MenuItem>
           <MenuItem onClick={handleClose}>
             <ViewOnTraktButton disabled={!item.trakt_id} traktId={item.trakt_id}
               mediaType={item.media_type} />

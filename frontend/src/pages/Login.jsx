@@ -8,12 +8,14 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import Api from '../service/api';
+import useAppName from '../hooks/useAppName';
 
 function Login() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const returnTo = searchParams.get('returnTo') || undefined;
   const atprotoError = searchParams.get('atproto') === 'error';
+  const appName = useAppName();
 
   const statusQuery = useQuery({
     queryKey: ['auth-status'],
@@ -62,7 +64,7 @@ function Login() {
     >
       <Paper variant="outlined" sx={{ p: 4, width: '100%', maxWidth: 420 }}>
         <Stack direction="column" alignItems="center" spacing={2}>
-          <Typography variant="h5">Watchlist</Typography>
+          <Typography variant="h5">{appName}</Typography>
           <Typography variant="h6">Sign in with Atmosphere</Typography>
           <Typography variant="body2" color="text.secondary" align="center">
             Use your Bluesky / Atmosphere handle to sign in.
